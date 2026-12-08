@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -30,7 +31,7 @@ fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit) {
     val online by vm.online.collectAsState(); val today by vm.uploadedToday.collectAsState()
     val backups by vm.backups.collectAsState(); val s by vm.settings.collectAsState()
     val done by vm.recentDone.collectAsState()
-    LaunchedEffect(dests.size) { vm.refreshOnline() }
+    LaunchedEffect(dests.size) { while (true) { vm.refreshOnline(); kotlinx.coroutines.delay(30_000) } }   // keeps the dots honest while the screen is open
     val active = open.filter { it.state == TState.ACTIVE }
     val pending = open.filter { it.state == TState.QUEUED || it.state == TState.ACTIVE || it.state == TState.WAITING }
     val failed = open.count { it.state == TState.FAILED }
@@ -108,7 +109,7 @@ fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit) {
             item { Box(Modifier.padding(horizontal = 20.dp)) { SectionLabel(tr("Recent uploads")) } }
             items(done.take(8), key = { it.id }) { i ->
                 Row(Modifier.animateItem().padding(horizontal = 20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (i.direction == "up") "✓" else "⬇", color = success())
+                    TransferThumb(vm, i, dests.firstOrNull { it.id == i.destinationId }, if (i.direction == "up") "✓" else "⬇")
                     Column(Modifier.weight(1f)) {
                         Text(i.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Text(fmtBytes(i.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -171,6 +172,46 @@ fun QueueSheet(vm: AppVm, onDismiss: () -> Unit) {
     }
 }
 
+/** Local preview for a file that is still on the phone (waiting/active uploads). Null when it can't be decoded. */
+private fun localThumb(ctx: android.content.Context, uri: android.net.Uri, name: String, px: Int): android.graphics.Bitmap? {
+    val kind = com.tonybenoy.smbdrop.provider.Thumbs.kind(name) ?: return null
+    if (android.os.Build.VERSION.SDK_INT >= 29 && uri.scheme == "content") runCatching { return ctx.contentResolver.loadThumbnail(uri, android.util.Size(px, px), null) }
+    return runCatching {
+        when (kind) {
+            "image" -> {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                var sample = 1; while (o.outWidth / (sample * 2) >= px && o.outHeight / (sample * 2) >= px) sample *= 2
+                ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) }
+            }
+            "video" -> android.media.MediaMetadataRetriever().let { r -> try { r.setDataSource(ctx, uri); r.getFrameAtTime(1_000_000L) } finally { r.release() } }
+            else -> null
+        }
+    }.getOrNull()
+}
+
+/** Small preview for a transfer row: server thumbnail once uploaded, local file while it is still queued; the glyph is the fallback. */
+@Composable
+fun TransferThumb(vm: AppVm, i: TransferItem, d: Destination?, glyph: String, size: androidx.compose.ui.unit.Dp = 44.dp) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val kind = com.tonybenoy.smbdrop.provider.Thumbs.kind(i.name)
+    var bmp by remember(i.id, i.state) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    if (kind != null) LaunchedEffect(i.id, i.state, d?.id) {
+        bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val remotePath = if (i.direction == "up") i.targetPath else i.sourceUri
+            val fromServer = d != null && (i.state == TState.DONE || i.direction != "up")
+            val b = if (fromServer) com.tonybenoy.smbdrop.provider.Thumbs.get(ctx, vm.app, d!!, remotePath, 128)?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+                    else localThumb(ctx, android.net.Uri.parse(i.sourceUri), i.name, 128)
+            b?.asImageBitmap()
+        }
+    }
+    Box(Modifier.size(size).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) androidx.compose.foundation.Image(b, i.name, Modifier.fillMaxSize(), contentScale = if (kind == "pdf") androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop)
+        else Text(when (kind) { "video" -> "🎬"; "pdf" -> "📕"; "image" -> "🖼"; else -> glyph })
+    }
+}
+
 @Composable
 fun TransferRow(vm: AppVm, i: TransferItem, d: Destination?) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -180,7 +221,7 @@ fun TransferRow(vm: AppVm, i: TransferItem, d: Destination?) {
     val label = reason ?: label0
     val color = if (reason != null) warning() else color0
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(when (i.direction) { "up" -> "⬆"; "down" -> "⬇"; else -> "⇄" })
+        TransferThumb(vm, i, d, when (i.direction) { "up" -> "⬆"; "down" -> "⬇"; else -> "⇄" })
         Column(Modifier.weight(1f)) {
             Text(i.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (i.state == TState.ACTIVE || (i.bytesDone > 0 && i.state != TState.DONE)) {

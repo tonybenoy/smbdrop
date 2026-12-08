@@ -33,7 +33,9 @@ class Discovery(private val c: Context) {
     /** Accepts "host" or "host:port". */
     fun reachable(host: String): Boolean {
         val (h, p) = splitHost(host)
-        return open445(h, 1500, p)
+        // A single short attempt gave false "offline" while Wi-Fi/VPN was settling: try a few times with a longer timeout.
+        repeat(3) { if (open445(h, 3000, p)) return true }
+        return false
     }
     private fun splitHost(host: String): Pair<String, Int> =
         if (host.count { it == ':' } == 1 && host.substringAfter(':').all(Char::isDigit)) host.substringBefore(':') to host.substringAfter(':').toInt() else host to 445

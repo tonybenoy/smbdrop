@@ -6,9 +6,9 @@ import com.tonybenoy.smbdrop.ui.trf
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
-import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.tonybenoy.smbdrop.App
@@ -27,7 +27,7 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         var total = 0
         for (src in app.db.backups().enabled()) {
             if (Conditions.blocker(ctx, settings, false, src.chargingOnly, true) != null && src.wifiOnly) continue
-            total += scan(src)
+            total += runCatching { scan(src) }.getOrDefault(0)   // one broken source must not block the others
         }
         if (total > 0) {
             Scheduler.kick(ctx)
@@ -64,15 +64,25 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
 
     private fun folderCandidates(src: BackupSource): List<Candidate> {
         val out = ArrayList<Candidate>()
-        val root = DocumentFile.fromTreeUri(ctx, Uri.parse(src.treeUri ?: return out)) ?: return out
-        fun walk(d: DocumentFile, depth: Int) {
+        val tree = Uri.parse(src.treeUri ?: return out)
+        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE)
+        // One query per directory (not three binder calls per file); hidden entries (.thumbnails, .trashed...) are cache junk, skip them.
+        fun walk(docId: String, depth: Int) {
             if (depth > 6) return
-            for (f in d.listFiles()) {
-                if (f.isDirectory) walk(f, depth + 1)
-                else if (f.lastModified() / 1000 > src.onlyNewFrom) out += Candidate(f.uri, "doc:${f.uri}", f.name ?: "file", f.length(), f.type, f.lastModified())
+            ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId), cols, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0); val name = c.getString(1) ?: continue; val mime = c.getString(2)
+                    if (name.startsWith(".")) continue
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) { walk(id, depth + 1); continue }
+                    val modified = c.getLong(3)
+                    if (modified / 1000 <= src.onlyNewFrom) continue
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                    out += Candidate(uri, "doc:$uri", name, c.getLong(4), mime, modified)
+                }
             }
         }
-        walk(root, 0)
+        walk(DocumentsContract.getTreeDocumentId(tree), 0)
         return out
     }
 
@@ -82,8 +92,7 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         val cands = if (src.type == "FOLDER") folderCandidates(src) else mediaCandidates(src)
         var queued = 0
         val items = ArrayList<TransferItem>()
-        val batchId = app.db.transfers().insertBatch(TransferBatch(origin = "backup", label = src.label))
-        for (c in cands) {
+        for (c in cands.sortedBy { it.modified }) {
             if (queued >= BATCH) break
             val up = app.db.uploaded().get(c.key)
             if (up != null && up.size == c.size) continue                    // already uploaded (source ID + size)
@@ -95,12 +104,15 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
             items += TransferItem(
                 sourceUri = c.uri.toString(), destinationId = route.destinationId,
                 targetPath = listOf(route.dir, info.name).filter { it.isNotEmpty() }.joinToString("/"), name = info.name,
-                size = c.size, batchId = batchId, conflict = "KEEP_BOTH", needsCharging = src.chargingOnly,
+                size = c.size, batchId = 0, conflict = "KEEP_BOTH", needsCharging = src.chargingOnly,
                 mobileOk = !src.wifiOnly, sourceKey = c.key, sourceModified = c.modified, mime = c.mime, origin = "backup",
             )
             queued++
         }
-        if (items.isNotEmpty()) app.db.transfers().insertAll(items)
+        if (items.isNotEmpty()) {
+            val batchId = app.db.transfers().insertBatch(TransferBatch(origin = "backup", label = src.label))
+            app.db.transfers().insertAll(items.map { it.copy(batchId = batchId) })
+        }
         app.db.backups().update(src.copy(lastRun = System.currentTimeMillis(), backedUp = src.backedUp))
         return queued
     }

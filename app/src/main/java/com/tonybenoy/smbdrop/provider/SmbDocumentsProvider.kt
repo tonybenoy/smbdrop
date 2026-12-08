@@ -233,7 +233,7 @@ object Thumbs {
                 conn.openRead(path).use { file ->
                     val size = file.fileInformation.standardInformation.endOfFile
                     when (kind) {
-                        "image" -> if (size > 24L shl 20) null else image(file.inputStream.readBytes(), px)
+                        "image" -> if (size > 24L shl 20) null else image(readAll(file, size), px)
                         "video" -> video(file, size, px)
                         else -> pdf(c, file, size, px)
                     }
@@ -241,7 +241,14 @@ object Thumbs {
             } ?: return null
             f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }
             trim(dir); f
-        } catch (e: Throwable) { null }
+        } catch (e: Throwable) { android.util.Log.w("Thumbs", "thumbnail failed for $path", e); null }
+    }
+
+    /** Whole file via explicit 1 MB reads (the same path the video/PDF previews use). */
+    internal fun readAll(file: File, size: Long): ByteArray {
+        val out = ByteArray(size.toInt()); var pos = 0
+        while (pos < out.size) { val n = file.read(out, pos.toLong(), pos, minOf(1 shl 20, out.size - pos)); if (n <= 0) break; pos += n }
+        return if (pos == out.size) out else out.copyOf(pos)
     }
 
     private fun image(bytes: ByteArray, px: Int): android.graphics.Bitmap? {

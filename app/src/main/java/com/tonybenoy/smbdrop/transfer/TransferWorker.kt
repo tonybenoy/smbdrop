@@ -80,7 +80,12 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
             val item = nextItem() ?: return
             try {
                 setForeground(info("${item.name}", 0, 0))
-                when (item.direction) { "up" -> upload(item); "down" -> download(item); else -> copy(item) }
+                // A pooled SMB session can be closed under us (idle timeout, network change, another transfer reconnecting): reconnect and resume.
+                var tries = 0
+                while (true) {
+                    try { when (item.direction) { "up" -> upload(item); "down" -> download(item); else -> copy(item) }; break }
+                    catch (e: Exception) { if (e is CancellationException || e is PausedException || !isClosed(e) || tries++ >= 2) throw e; app.pool.drop(item.destinationId) }
+                }
             } catch (e: CancellationException) {
                 dao.setState(item.id, TState.QUEUED); throw e
             } catch (e: Exception) {
@@ -95,7 +100,8 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
         val cur = dao.get(item.id) ?: return
         if (cur.state == TState.PAUSED) return
         val attempts = cur.attempts + 1
-        if (err.retryable && attempts < 4) {
+        val retryable = err.retryable || isClosed(e)
+        if (retryable && attempts < 4) {
             dao.update(cur.copy(attempts = attempts, state = TState.WAITING, error = err.userMessage))
             app.pool.drop(item.destinationId)
             // back-off: 30 s, 2 min, 10 min, then wait for a network change
@@ -103,10 +109,12 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
             app.scope.launch { delay(wait); dao.wakeWaitingOne(item.id); Scheduler.kick(ctx) }
         } else {
             failed++
-            dao.update(cur.copy(attempts = attempts, state = if (err.retryable) TState.WAITING else TState.FAILED, error = err.userMessage))
-            if (app.prefs.get().notifyErrors && !err.retryable) notifyError(item, err)
+            dao.update(cur.copy(attempts = attempts, state = if (retryable) TState.WAITING else TState.FAILED, error = err.userMessage))
+            if (app.prefs.get().notifyErrors && !retryable) notifyError(item, err)
         }
     }
+
+    private fun isClosed(e: Throwable) = e is IllegalStateException || (e.message ?: "").contains("closed", ignoreCase = true)
 
     private class PausedException : Exception()
 
@@ -159,7 +167,8 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 }
             }
         } else finalName = item.targetPath.substringAfterLast('/')
-        val finalPath = (if (dir.isEmpty()) "" else "$dir/") + finalName
+        var finalPath = (if (dir.isEmpty()) "" else "$dir/") + finalName
+        var alreadyThere = false
 
         // The real part-file size on the server wins over our saved counter.
         val remotePart = if (conn.fileExists(partPath)) conn.size(partPath) else 0L
@@ -196,8 +205,15 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 val remoteSize = f.fileInformation.standardInformation.endOfFile
                 if (remoteSize != offset) throw SmbError.Protocol("Size mismatch after upload")
                 if (item.conflict == "REPLACE" && conn.fileExists(finalPath)) conn.delete(finalPath, false)
-                conn.renameOpen(f, finalPath, item.conflict == "REPLACE")
+                else if (item.conflict != "REPLACE" && conn.fileExists(finalPath)) {
+                    // Resumed upload whose target appeared meanwhile (e.g. an earlier attempt finished its rename as the connection dropped).
+                    if (conn.size(finalPath) == offset) alreadyThere = true
+                    else if (item.conflict == "SKIP") alreadyThere = true
+                    else { var n = 2; val base = if (dir.isEmpty()) "" else "$dir/"; while (conn.fileExists(base + Names.numbered(name, n))) n++; finalPath = base + Names.numbered(name, n) }
+                }
+                if (!alreadyThere) conn.renameOpen(f, finalPath, item.conflict == "REPLACE")
             }
+            if (alreadyThere) runCatching { conn.delete(partPath, false) }
         }
         if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath)
 

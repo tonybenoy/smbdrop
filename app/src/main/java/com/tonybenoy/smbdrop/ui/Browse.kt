@@ -192,8 +192,21 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                 if (selected.isNotEmpty()) { selected = if (e.path in selected) selected - e.path else selected + e.path; return }
                 if (e.isDir) { path = e.path; query = ""; searching = false } else {
                     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(Names.ext(e.name)) ?: "*/*"
-                    runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(docUri(d, e.path), mime)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), tr("Open with"))) }
+                    scope.launch {
+                        // Many viewers (e.g. gallery apps) can't open a document-provider URI and silently show their home screen.
+                        // Small files are cached and shared through a plain FileProvider URI; big ones stream through the provider.
+                        val uri = try {
+                            if (e.size in 0..(100L shl 20)) withContext(Dispatchers.IO) {
+                                val f = java.io.File(ctx.cacheDir, "open/${d.id}/${e.name}").also { it.parentFile?.mkdirs() }
+                                if (!f.exists() || f.length() != e.size) vm.app.pool.use(d) { c -> c.openRead(e.path).use { r -> f.writeBytes(Thumbs.readAll(r, e.size)) } }
+                                androidx.core.content.FileProvider.getUriForFile(ctx, "com.tonybenoy.smbdrop.files", f)
+                            } else docUri(d, e.path)
+                        } catch (ex: Exception) { snack.showSnackbar(tr(ex.toSmbError().userMessage)); return@launch }
+                        // Plain VIEW: the user's default app wins; Android shows its own picker only when none is set.
+                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        view.clipData = android.content.ClipData.newRawUri("", uri)
+                        try { ctx.startActivity(view) } catch (ex: Exception) { snack.showSnackbar(tr("No app can open this file")) }
+                    }
                 }
             }
             if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 150.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
