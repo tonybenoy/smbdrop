@@ -1,0 +1,1 @@
+Backup: folder sources now keep your folder structure on the server (subfolders are mirrored as they are on the phone). New {path} token for folder templates if you want to combine it with date ordering.

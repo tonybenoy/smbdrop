@@ -40,26 +40,33 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         return Result.success()
     }
 
-    private data class Candidate(val uri: Uri, val key: String, val name: String, val size: Long, val mime: String?, val modified: Long)
+    private data class Candidate(val uri: Uri, val key: String, val name: String, val size: Long, val mime: String?, val modified: Long, val relDir: String = "")
 
     private fun mediaCandidates(src: BackupSource): List<Candidate> {
         val out = ArrayList<Candidate>()
         val rel = if (src.type == "SCREENSHOTS") listOf("%Screenshots%") else listOf("DCIM/%")
         for ((coll, isVideo) in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to false, MediaStore.Video.Media.EXTERNAL_CONTENT_URI to true)) {
             val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_ADDED)
+                MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH)
             val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DATE_ADDED} > ? AND ${MediaStore.MediaColumns.IS_PENDING}=0"
             runCatching {
                 ctx.contentResolver.query(coll, proj, sel, arrayOf(rel[0], src.onlyNewFrom.toString()), "${MediaStore.MediaColumns.DATE_ADDED} ASC")?.use { c ->
                     while (c.moveToNext()) {
                         val id = c.getLong(0)
                         out += Candidate(ContentUris.withAppendedId(coll, id), "media:${if (isVideo) "v" else "i"}$id", c.getString(1) ?: "file",
-                            c.getLong(2), c.getString(3), c.getLong(4) * 1000)
+                            c.getLong(2), c.getString(3), c.getLong(4) * 1000, mediaRelDir(c.getString(6), src.type))
                     }
                 }
             }
         }
         return out
+    }
+
+    /** Subfolder below the matched root, e.g. "DCIM/Camera/2024/" -> "Camera/2024", "Pictures/Screenshots/" -> "". */
+    private fun mediaRelDir(rel: String?, type: String): String {
+        val parts = (rel ?: return "").split('/').filter { it.isNotEmpty() }
+        val root = if (type == "SCREENSHOTS") parts.indexOfFirst { it.contains("Screenshots") } else parts.indexOf("DCIM")
+        return if (root < 0) "" else parts.drop(root + (if (type == "SCREENSHOTS") 1 else 1)).joinToString("/")
     }
 
     private fun folderCandidates(src: BackupSource): List<Candidate> {
@@ -68,21 +75,21 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE)
         // One query per directory (not three binder calls per file); hidden entries (.thumbnails, .trashed...) are cache junk, skip them.
-        fun walk(docId: String, depth: Int) {
+        fun walk(docId: String, depth: Int, rel: String) {
             if (depth > 6) return
             ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId), cols, null, null, null)?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getString(0); val name = c.getString(1) ?: continue; val mime = c.getString(2)
                     if (name.startsWith(".")) continue
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) { walk(id, depth + 1); continue }
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) { walk(id, depth + 1, if (rel.isEmpty()) name else "$rel/$name"); continue }
                     val modified = c.getLong(3)
                     if (modified / 1000 <= src.onlyNewFrom) continue
                     val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                    out += Candidate(uri, "doc:$uri", name, c.getLong(4), mime, modified)
+                    out += Candidate(uri, "doc:$uri", name, c.getLong(4), mime, modified, rel)
                 }
             }
         }
-        walk(DocumentsContract.getTreeDocumentId(tree), 0)
+        walk(DocumentsContract.getTreeDocumentId(tree), 0, "")
         return out
     }
 
@@ -99,7 +106,7 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
             if (app.db.transfers().pendingWithKey(c.key) > 0) continue          // already in the queue
             val info = FileInfo(Names.sanitize(c.name), c.mime, c.modified)
             val route = if (src.destinationId != 0L)
-                Route(src.destinationId, Templates.render(src.pathTemplate, info))
+                Route(src.destinationId, Templates.render(src.pathTemplate, info, relPath = c.relDir))
             else Router.resolve(rules, info, settings.defaultDestination, false) ?: continue
             items += TransferItem(
                 sourceUri = c.uri.toString(), destinationId = route.destinationId,

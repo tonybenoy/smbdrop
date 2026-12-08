@@ -39,7 +39,7 @@ fun BackupScreen(vm: AppVm) {
         if (uri != null) {
             ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             edit = BackupSource(label = uri.lastPathSegment?.substringAfterLast(':') ?: "Folder", type = "FOLDER", treeUri = uri.toString(),
-                destinationId = dests.firstOrNull()?.id ?: 0, pathTemplate = "Folders/{yyyy}/{MM}")
+                destinationId = dests.firstOrNull()?.id ?: 0, pathTemplate = "${(uri.lastPathSegment?.substringAfterLast(':') ?: "Folder").substringAfterLast('/')}/{path}")
         }
     }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -125,7 +125,7 @@ fun BackupEditor(vm: AppVm, b0: BackupSource, dests: List<Destination>, onDismis
                 FilterChip(b.destinationId == 0L, { b = b.copy(destinationId = 0) }, { Text(tr("Use routing rules")) })
                 dests.forEach { d -> FilterChip(b.destinationId == d.id, { b = b.copy(destinationId = d.id) }, { Text(d.nickname) }) }
             }
-            if (b.destinationId != 0L) OutlinedTextField(b.pathTemplate, { b = b.copy(pathTemplate = it) }, label = { Text(tr("Folder template")) }, supportingText = { Text(tr("Tokens: {yyyy} {MM} {dd} {name} {device}")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (b.destinationId != 0L) OutlinedTextField(b.pathTemplate, { b = b.copy(pathTemplate = it) }, label = { Text(tr("Folder template")) }, supportingText = { Text(tr("Tokens: {yyyy} {MM} {dd} {name} {device} {path} (subfolders as on the phone)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             SwitchRow(tr("Wi-Fi only"), tr("Never use mobile data"), b.wifiOnly) { b = b.copy(wifiOnly = it) }
             SwitchRow(tr("Only while charging"), null, b.chargingOnly) { b = b.copy(chargingOnly = it) }
             if (b.id == 0L || b.onlyNewFrom == 0L) SwitchRow(tr("Only new files from now"), tr("Skip everything already on the phone"), onlyNew) { onlyNew = it }

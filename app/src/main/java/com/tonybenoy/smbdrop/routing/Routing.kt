@@ -49,15 +49,15 @@ data class FileInfo(
 data class Route(val destinationId: Long, val dir: String, val matchedRule: Long? = null)
 
 object Templates {
-    /** Tokens: {yyyy} {MM} {dd} {HH} {name} {ext} {device} */
-    fun render(template: String, f: FileInfo, device: String = android.os.Build.MODEL ?: "phone"): String {
+    /** Tokens: {yyyy} {MM} {dd} {HH} {name} {ext} {device} {path} (subfolder inside a backup source) */
+    fun render(template: String, f: FileInfo, device: String = android.os.Build.MODEL ?: "phone", relPath: String = ""): String {
         val d = Date(if (f.dateMillis > 0) f.dateMillis else System.currentTimeMillis())
         fun fmt(p: String) = SimpleDateFormat(p, Locale.US).format(d)
         val out = template
             .replace("{yyyy}", fmt("yyyy")).replace("{MM}", fmt("MM")).replace("{dd}", fmt("dd"))
             .replace("{HH}", fmt("HH"))
             .replace("{name}", Names.stem(f.name)).replace("{ext}", Names.ext(f.name))
-            .replace("{device}", device)
+            .replace("{device}", device).replace("{path}", relPath)
         return Names.sanitizePath(out)
     }
 }
