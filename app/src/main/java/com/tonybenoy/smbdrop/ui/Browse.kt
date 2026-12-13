@@ -35,18 +35,25 @@ import com.tonybenoy.smbdrop.smb.toSmbError
 import com.tonybenoy.smbdrop.transfer.Enqueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private val imageExt = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")
 
 @Composable
-fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
+fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val dests by vm.destinations.collectAsState(); val favs by vm.favourites.collectAsState(); val online by vm.online.collectAsState()
-    var dest by remember { mutableStateOf<Destination?>(null) }
-    var path by remember { mutableStateOf("") }
+    var dest by object {
+        operator fun getValue(t: Any?, p: kotlin.reflect.KProperty<*>): Destination? = dests.firstOrNull { it.id == vm.browseDestId }
+        operator fun setValue(t: Any?, p: kotlin.reflect.KProperty<*>, v: Destination?) { vm.browseDestId = v?.id }
+    }
+    var path by object {
+        operator fun getValue(t: Any?, p: kotlin.reflect.KProperty<*>): String = vm.browsePath
+        operator fun setValue(t: Any?, p: kotlin.reflect.KProperty<*>, v: String) { vm.browsePath = v }
+    }
     var entries by remember { mutableStateOf<List<RemoteEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -54,10 +61,27 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
     var sort by remember { mutableStateOf("name") }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var globalQuery by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf("all") }
+    var menu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var movePick by remember { mutableStateOf(false) }
+    val recentPrefs = remember { ctx.getSharedPreferences("search", android.content.Context.MODE_PRIVATE) }
+    var recents by remember { mutableStateOf(recentPrefs.getString("recent", "")!!.split('\n').filter { it.isNotBlank() }) }
+    fun saveRecent(q: String) {
+        val n = (listOf(q.trim()) + recents.filter { !it.equals(q.trim(), true) }).take(5)
+        recents = n; recentPrefs.edit().putString("recent", n.joinToString("\n")).apply()
+    }
+    val openCount = vm.open.collectAsState().value.count { it.destinationId == vm.browseDestId }
+    var lastOpen by remember { mutableIntStateOf(0) }
+    val hits by vm.searchHits.collectAsState(); val busy by vm.searchBusy.collectAsState(); val failed by vm.searchFailed.collectAsState()
+    LaunchedEffect(globalQuery) { vm.searchAll(globalQuery) }
     var selected by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(vm.browseDestId, vm.browsePath) { selected = emptySet() }   // a selection belongs to the folder it was made in
     var dialog by remember { mutableStateOf<String?>(null) }   // mkdir | rename | delete | move
     var text by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(openCount) { if (openCount < lastOpen) reload++; lastOpen = openCount }   // a transfer finished: show the new file
     var offlineOpen by remember { mutableStateOf(false) }
     val offlineItems by vm.app.db.offline().all().collectAsState(emptyList())
     var copyStep by remember { mutableStateOf<String?>(null) }   // null | "dest" | "folder"
@@ -99,8 +123,45 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
 
     if (offlineOpen) { OfflineScreen(vm) { offlineOpen = false }; return }
     if (dest == null) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 140.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { ScreenTitle(tr("Browse")) }
+            if (dests.isNotEmpty()) item { Box(Modifier.padding(horizontal = 20.dp)) {
+                OutlinedTextField(globalQuery, { globalQuery = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), placeholder = { Text(tr("Search all servers")) },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    trailingIcon = { if (globalQuery.isNotEmpty()) IconButton({ globalQuery = "" }) { Icon(Icons.Filled.Close, tr("Clear")) } })
+            } }
+            if (globalQuery.trim().length < 2 && recents.isNotEmpty() && dests.isNotEmpty()) {
+                item { Box(Modifier.padding(horizontal = 20.dp)) { SectionLabel(tr("Recent searches")) } }
+                items(recents, key = { "r$it" }) { r -> Text("   $r", Modifier.fillMaxWidth().clickable { globalQuery = r }.padding(horizontal = 20.dp, vertical = 12.dp)) }
+            }
+            if (globalQuery.trim().length >= 2) {
+                item { Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("all" to "All", "folders" to "Folders", "images" to "Images", "videos" to "Videos", "docs" to "Documents").forEach { (k, l) -> FilterChip(typeFilter == k, { typeFilter = k }, { Text(tr(l)) }) }
+                } }
+                if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) }
+                if (failed > 0) item { Text(trf("%1\$d server(s) couldn't be searched", failed), Modifier.padding(horizontal = 20.dp), color = danger(), style = MaterialTheme.typography.bodySmall) }
+                val docExt = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "odt", "ods", "csv", "md", "rtf")
+                val filtered = hits.filter { h -> when (typeFilter) {
+                    "folders" -> h.entry.isDir
+                    "images" -> !h.entry.isDir && Thumbs.kind(h.entry.name) == "image"
+                    "videos" -> !h.entry.isDir && Thumbs.kind(h.entry.name) == "video"
+                    "docs" -> !h.entry.isDir && Names.ext(h.entry.name) in docExt
+                    else -> true } }
+                if (!busy && filtered.isEmpty()) item { EmptyState("🔎", tr("No matches"), hint = tr("Nothing here matches your search")) }
+                else if (filtered.isNotEmpty()) item { Text(trf("%1\$d results", filtered.size), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(filtered, key = { "s${it.dest.id}:${it.entry.path}" }) { h ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        saveRecent(globalQuery); dest = h.dest; path = if (h.entry.isDir) h.entry.path else h.entry.path.substringBeforeLast('/', ""); globalQuery = ""
+                    }.padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(if (h.entry.isDir) Icons.Filled.Folder else Icons.Filled.InsertDriveFile, null, tint = if (h.entry.isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text(h.entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${h.dest.nickname} › ${h.entry.path.substringBeforeLast('/', "").ifEmpty { "/" }}" + if (h.entry.isDir) "" else " · ${fmtBytes(h.entry.size)}",
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            } else {
             if (offlineItems.isNotEmpty()) item { Box(Modifier.padding(horizontal = 20.dp)) { Card28(onClick = { offlineOpen = true }) {
                 Text("📥 " + tr("Available offline"), style = MaterialTheme.typography.titleSmall)
                 Text(if (offlineItems.size == 1) tr("1 item saved on this phone") else trf("%1\$d items saved on this phone", offlineItems.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
@@ -111,7 +172,8 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             DestChip(d)
                             Column(Modifier.weight(1f)) { Text("${d.host}/${d.share}", style = MaterialTheme.typography.bodyMedium) }
-                            Text(when (online[d.id]) { true -> tr("Online"); false -> tr("Offline"); else -> "" }, color = if (online[d.id] == false) danger() else success())
+                            StatusDot(online[d.id])
+                            Text(when (online[d.id]) { true -> tr("Online"); false -> tr("Offline"); else -> "…" }, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -123,6 +185,7 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                     Text("★ ${d.nickname} › ${f.path.ifEmpty { "/" }}", Modifier.fillMaxWidth().clickable { dest = d; path = f.path }.padding(horizontal = 20.dp, vertical = 12.dp))
                 }
             }
+            }
         }
         return
     }
@@ -133,10 +196,53 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
 
+    suspend fun offerUndo(msg: String, moved: List<Triple<String, String, Boolean>>) {
+        val r = withTimeoutOrNull(6000) { snack.showSnackbar(msg, tr("Undo"), duration = SnackbarDuration.Indefinite) }
+        if (r == SnackbarResult.ActionPerformed) {
+            withContext(Dispatchers.IO) { runCatching { vm.app.pool.use(d) { c -> moved.reversed().forEach { (from, to, dir) -> c.rename(to, from, dir) } } } }
+            reload++
+        }
+    }
+    fun startDownload() {
+        val picked = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }; selected = emptySet()
+        scope.launch {
+            val files = withContext(Dispatchers.IO) {
+                val out = mutableListOf<Pair<String, RemoteEntry>>()
+                runCatching { vm.app.pool.use(d) { c ->
+                    for (top in picked) {
+                        if (!top.isDir) { out += top.name to top; continue }
+                        val q = ArrayDeque(listOf(top.path))
+                        while (q.isNotEmpty() && out.size < 2000) c.list(q.removeFirst()).forEach { if (it.isDir) q.add(it.path) else out += "${top.name} - ${it.name}" to it }
+                    }
+                } }
+                out
+            }
+            files.forEach { (label, e) -> Enqueue.download(ctx, d.id, e.path, label, e.size) }
+            snack.showSnackbar(if (files.isEmpty()) tr("Nothing to download") else trf("Downloading %1\$d file(s)", files.size))
+        }
+    }
+    fun doMove(folder: String) {
+        val picked = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }; selected = emptySet()
+        val target = Names.sanitizePath(folder)
+        val bad = picked.filter { it.isDir && (target == it.path || target.startsWith(it.path + "/")) }
+        val movable = picked - bad.toSet()
+        scope.launch {
+            val moved = withContext(Dispatchers.IO) {
+                try { vm.app.pool.use(d) { c ->
+                    if (target.isNotEmpty()) c.mkdirs(target)
+                    movable.mapNotNull { e -> val to = listOf(target, e.name).filter { it.isNotEmpty() }.joinToString("/"); if (to == e.path) null else { c.rename(e.path, to, e.isDir); Triple(e.path, to, e.isDir) } }
+                } } catch (ex: Exception) { error = tr(ex.toSmbError().userMessage); emptyList() }
+            }
+            reload++
+            if (bad.isNotEmpty()) snack.showSnackbar(tr("Can't move a folder into itself"))
+            if (moved.isNotEmpty()) offerUndo(trf("Moved %1\$d item(s)", moved.size), moved)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // glass top bar with breadcrumb
-            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).glass(Shapes28).padding(12.dp)) {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ if (path.isNotEmpty()) path = path.substringBeforeLast('/', "") else dest = null }) { Icon(Icons.Filled.ArrowBack, tr("Back")) }
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -149,44 +255,30 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                     }
                     IconButton({ searching = !searching; if (!searching) query = "" }) { Icon(Icons.Filled.Search, tr("Search")) }
                     IconButton({ vm.toggleFav(d.id, path) }) { Icon(Icons.Filled.Star, tr("Favourite"), tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) }
+                    Box {
+                        IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
+                        DropdownMenu(menu, { menu = false }) {
+                            listOf("name", "date", "size").forEach { k -> DropdownMenuItem({ Text((if (sort == k) "✓  " else "     ") + tr(k.replaceFirstChar { it.uppercase() })) }, { sort = k; menu = false }) }
+                            HorizontalDivider()
+                            DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
+                            DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })
+                        }
+                    }
                 }
                 if (searching) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("Search this folder")) }, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("name", "date", "size").forEach { s -> FilterChip(sort == s, { sort = s }, { Text(s.replaceFirstChar { it.uppercase() }) }) }
-                    Spacer(Modifier.weight(1f))
-                    TextButton({ grid = !grid }) { Text(if (grid) tr("List") else tr("Grid")) }
-                    TextButton({ text = ""; dialog = "mkdir" }) { Text(tr("New folder")) }
-                }
-                if (selected.isNotEmpty()) Text(trf("%1\$d selected", selected.size), fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 12.dp, top = 4.dp))
-                if (selected.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ selected = emptySet() }) { Text(tr("Clear")) }
-                    TextButton({
-                        selected.forEach { p -> entries.firstOrNull { it.path == p && !it.isDir }?.let { e -> scope.launch { Enqueue.download(ctx, d.id, e.path, e.name, e.size) } } }
-                        selected = emptySet()
-                    }) { Text(tr("Download")) }
-                    TextButton({
-                        val uris = selected.mapNotNull { p -> entries.firstOrNull { it.path == p && !it.isDir }?.let { docUri(d, it.path) } }
-                        if (uris.isNotEmpty()) ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
-                            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-                    }) { Text(tr("Share")) }
-                    if (selected.size == 1) TextButton({ text = entries.first { it.path == selected.first() }.name; dialog = "rename" }) { Text(tr("Rename")) }
-                    TextButton({ text = path; dialog = "move" }) { Text(tr("Move")) }
-                    TextButton({ copyStep = "dest" }) { Text(tr("Copy to…")) }
-                    TextButton({
-                        val picked = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }
-                        selected = emptySet()
-                        scope.launch {
-                            picked.forEach { e -> if (vm.app.db.offline().find(d.id, e.path) == null) vm.app.db.offline().insert(com.tonybenoy.smbdrop.data.OfflineItem(destinationId = d.id, path = e.path, isDir = e.isDir, name = e.name)) }
-                            com.tonybenoy.smbdrop.transfer.OfflineWorker.syncNow(ctx)
-                            snack.showSnackbar(trf("Keeping %1\$d item(s) offline", picked.size))
-                        }
-                    }) { Text(tr("Keep offline")) }
-                    TextButton({ dialog = "delete" }) { Text(tr("Delete"), color = danger()) }
+                if (selected.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ selected = emptySet() }) { Icon(Icons.Filled.Close, tr("Clear")) }
+                    Text(trf("%1\$d selected", selected.size), fontWeight = FontWeight.Medium)
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (openCount > 0) Text(trf("%1\$d transferring · View queue", openCount), Modifier.fillMaxWidth().clickable { openQueue() }.padding(horizontal = 20.dp, vertical = 10.dp),
+                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             error?.let { Box(Modifier.padding(16.dp)) { StatusCard(tr("Couldn't open folder"), it, danger(), tr("Retry")) { reload++ } } }
-            if (!loading && error == null && shown.isEmpty()) EmptyState("📂", tr("This folder is empty"), tr("Upload here")) { picker.launch("*/*") }
+            if (!loading && error == null && shown.isEmpty()) {
+                if (query.isNotBlank() && entries.isNotEmpty()) EmptyState("🔎", tr("No matches"), hint = tr("Nothing here matches your search"))
+                else EmptyState("📂", tr("This folder is empty"), tr("Upload here")) { picker.launch("*/*") }
+            }
 
             fun click(e: RemoteEntry) {
                 if (selected.isNotEmpty()) { selected = if (e.path in selected) selected - e.path else selected + e.path; return }
@@ -198,7 +290,7 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                         val uri = try {
                             if (e.size in 0..(100L shl 20)) withContext(Dispatchers.IO) {
                                 val f = java.io.File(ctx.cacheDir, "open/${d.id}/${e.name}").also { it.parentFile?.mkdirs() }
-                                if (!f.exists() || f.length() != e.size) vm.app.pool.use(d) { c -> c.openRead(e.path).use { r -> f.writeBytes(Thumbs.readAll(r, e.size)) } }
+                                if (!f.exists() || f.length() != e.size) vm.app.pool.use(d) { c -> c.openRead(e.path).use { r -> f.outputStream().use { o -> val buf = ByteArray(1 shl 20); var pos = 0L; while (pos < e.size) { val n = r.read(buf, pos, 0, minOf(buf.size.toLong(), e.size - pos).toInt()); if (n <= 0) break; o.write(buf, 0, n); pos += n } } } }
                                 androidx.core.content.FileProvider.getUriForFile(ctx, "com.tonybenoy.smbdrop.files", f)
                             } else docUri(d, e.path)
                         } catch (ex: Exception) { snack.showSnackbar(tr(ex.toSmbError().userMessage)); return@launch }
@@ -209,7 +301,7 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                     }
                 }
             }
-            if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 150.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 gridItems(shown, key = { it.path }) { e ->
                     val sel = e.path in selected
                     Column(Modifier.clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
@@ -218,7 +310,7 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                         Text(e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-            } else LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
+            } else LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
                 items(shown, key = { it.path }) { e ->
                     val sel = e.path in selected
                     Row(Modifier.animateItem().fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
@@ -233,12 +325,40 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                 }
             }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp))
-        ExtendedFloatingActionButton({ picker.launch("*/*") }, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 110.dp), shape = Pill) {
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp))
+        if (selected.isEmpty()) ExtendedFloatingActionButton({ picker.launch("*/*") }, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) {
             Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(tr("Upload"))
+        } else Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = 12.dp).fillMaxWidth(), shape = Shapes28, color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp, shadowElevation = 6.dp) {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ startDownload() }) { Text(tr("Download")) }
+                IconButton({
+                    val uris = selected.mapNotNull { p -> entries.firstOrNull { it.path == p && !it.isDir }?.let { docUri(d, it.path) } }
+                    if (uris.isNotEmpty()) ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
+                        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                }) { Icon(Icons.Filled.Share, tr("Share")) }
+                IconButton({ dialog = "delete" }) { Icon(Icons.Filled.Delete, tr("Delete"), tint = danger()) }
+                Box {
+                    IconButton({ moreMenu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
+                    DropdownMenu(moreMenu, { moreMenu = false }) {
+                        if (selected.size == 1) DropdownMenuItem({ Text(tr("Rename")) }, { moreMenu = false; text = entries.first { it.path == selected.first() }.name; dialog = "rename" })
+                        DropdownMenuItem({ Text(tr("Move")) }, { moreMenu = false; movePick = true })
+                        DropdownMenuItem({ Text(tr("Copy to…")) }, { moreMenu = false; copyStep = "dest" })
+                        DropdownMenuItem({ Text(tr("Keep offline")) }, { moreMenu = false
+                            val picked = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }
+                            selected = emptySet()
+                            scope.launch {
+                                picked.forEach { e -> if (vm.app.db.offline().find(d.id, e.path) == null) vm.app.db.offline().insert(com.tonybenoy.smbdrop.data.OfflineItem(destinationId = d.id, path = e.path, isDir = e.isDir, name = e.name)) }
+                                com.tonybenoy.smbdrop.transfer.OfflineWorker.syncNow(ctx)
+                                snack.showSnackbar(trf("Keeping %1\$d item(s) offline", picked.size))
+                            }
+                        })
+                    }
+                }
+            }
         }
     }
 
+    if (movePick) FolderPickerSheet(d, path, { folder -> movePick = false; doMove(folder) }, { movePick = false })
     if (copyStep == "dest") GlassSheet({ copyStep = null }) {
         Text(tr("Copy to which server?"), style = MaterialTheme.typography.titleLarge)
         dests.forEach { x -> DestChip(x, Modifier.fillMaxWidth().padding(vertical = 4.dp)) { copyDest = x; copyStep = "folder" } }
@@ -252,18 +372,18 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
     }
     dialog?.let { which ->
         AlertDialog(onDismissRequest = { dialog = null },
-            title = { Text(when (which) { "mkdir" -> tr("New folder"); "rename" -> tr("Rename"); "move" -> tr("Move to folder"); else -> trf("Delete %1\$d item(s)?", selected.size) }) },
-            text = { if (which == "delete") Text(tr("They are removed from the server. You can undo for 5 seconds.")) else OutlinedTextField(text, { text = it }, singleLine = true, label = { Text(if (which == "move") "Destination folder path" else "Name") }) },
+            title = { Text(when (which) { "mkdir" -> tr("New folder"); "rename" -> tr("Rename"); else -> trf("Delete %1\$d item(s)?", selected.size) }) },
+            text = { if (which == "delete") Text(tr("They are removed from the server. You can undo for 5 seconds.")) else OutlinedTextField(text, { text = it }, singleLine = true, label = { Text(tr("Name")) }) },
             confirmButton = {
-                TextButton({
+                TextButton(enabled = which == "delete" || text.isNotBlank(), onClick = {
                     val what = which; dialog = null
                     scope.launch(Dispatchers.IO) {
+                        var renamed: Triple<String, String, Boolean>? = null
                         try {
                             vm.app.pool.use(d) { c ->
                                 when (what) {
                                     "mkdir" -> c.mkdirs(listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"))
-                                    "rename" -> entries.firstOrNull { it.path == selected.first() }?.let { e -> c.rename(e.path, listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"), e.isDir) }
-                                    "move" -> { val target = Names.sanitizePath(text); c.mkdirs(target); selected.forEach { p -> entries.firstOrNull { it.path == p }?.let { e -> c.rename(e.path, listOf(target, e.name).filter { it.isNotEmpty() }.joinToString("/"), e.isDir) } } }
+                                    "rename" -> entries.firstOrNull { it.path == selected.first() }?.let { e -> val np = listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"); c.rename(e.path, np, e.isDir); renamed = Triple(e.path, np, e.isDir) }
                                     "delete" -> {
                                         // Soft delete: move to a hidden trash folder so the user can undo for 5 seconds.
                                         val stamp = System.currentTimeMillis().toString()
@@ -291,6 +411,7 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
                             }
                         } catch (e: Exception) { error = tr(e.toSmbError().userMessage) }
                         selected = emptySet(); reload++
+                        renamed?.let { r -> launch { offerUndo(tr("Renamed"), listOf(r)) } }
                     }
                 }) { Text(if (which == "delete") tr("Delete") else tr("OK"), color = if (which == "delete") danger() else MaterialTheme.colorScheme.primary) }
             },
@@ -300,22 +421,34 @@ fun BrowseScreen(vm: AppVm, openSettings: () -> Unit) {
 
 private val RoundedCornerShapeSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
 
+private val thumbMem = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(80) {}
+
 @Composable
 private fun FileThumb(vm: AppVm, d: Destination, e: RemoteEntry, px: Int) {
     val ctx = LocalContext.current
-    if (e.isDir) { Text("📁", fontSize = (px / 2).sp); return }
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    if (e.isDir) { Icon(Icons.Filled.Folder, null, Modifier.size((px * 0.7f).dp), tint = MaterialTheme.colorScheme.primary); return }
     val kind = Thumbs.kind(e.name)
-    if (kind == null) { Text("📄", fontSize = (px / 2).sp); return }
-    var bmp by remember(e.path) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    if (kind == null) { Icon(Icons.Filled.InsertDriveFile, null, Modifier.size((px * 0.6f).dp), tint = tint); return }
+    var bmp by remember(e.path) { mutableStateOf(thumbMem.get(e.path)) }
     LaunchedEffect(e.path) {
-        bmp = withContext(Dispatchers.IO) {
-            Thumbs.get(ctx, vm.app, d, e.path, 256)?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
-        }
+        if (bmp != null) return@LaunchedEffect
+        // Permit is taken inside the coroutine, so rows scrolled past before their turn are cancelled without ever loading.
+        bmp = Thumbs.gate.withPermit {
+            withContext(Dispatchers.IO) {
+                try {
+                    Thumbs.get(ctx, vm.app, d, e.path, 256)?.let { f ->
+                        val o = BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }
+                        BitmapFactory.decodeFile(f.path, o)?.asImageBitmap()
+                    }
+                } catch (t: OutOfMemoryError) { thumbMem.evictAll(); null }
+            }
+        }?.also { thumbMem.put(e.path, it) }
     }
     val b = bmp
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (b != null) Image(b, e.name, Modifier.fillMaxSize(), contentScale = if (kind == "pdf") ContentScale.Fit else ContentScale.Crop)
-        else Text(when (kind) { "video" -> "🎬"; "pdf" -> "📕"; else -> "🖼" }, fontSize = (px / 2).sp)
+        else Icon(when (kind) { "video" -> Icons.Filled.Videocam; "pdf" -> Icons.Filled.PictureAsPdf; else -> Icons.Filled.Image }, null, Modifier.size((px * 0.6f).dp), tint = tint)
         if (kind == "video") Text("▶", Modifier.align(Alignment.BottomStart).padding(3.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(horizontal = 4.dp),
             color = androidx.compose.ui.graphics.Color.White, fontSize = (px / 5).coerceAtLeast(9).sp)
     }

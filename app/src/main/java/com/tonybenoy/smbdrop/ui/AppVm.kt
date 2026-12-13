@@ -17,6 +17,10 @@ import com.tonybenoy.smbdrop.smb.toSmbError
 import com.tonybenoy.smbdrop.transfer.Scheduler
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+data class SearchHit(val dest: Destination, val entry: com.tonybenoy.smbdrop.smb.RemoteEntry)
 
 data class TestResult(val ok: Boolean, val message: String, val free: Long = -1)
 
@@ -35,6 +39,47 @@ class AppVm(val a: Application) : AndroidViewModel(a) {
     val favourites = db.favourites().all().state(emptyList())
     val uploadedToday = db.uploaded().countSince(System.currentTimeMillis() - 24 * 3600_000L).state(0)
     val recentUploads = db.uploaded().recent().state(emptyList())
+
+    // Browse position lives here so it survives tab switches and rotation.
+    var browseDestId by androidx.compose.runtime.mutableStateOf<Long?>(null)
+    var browsePath by androidx.compose.runtime.mutableStateOf("")
+
+    // ---- search across every saved server ----
+    val searchHits = MutableStateFlow<List<SearchHit>>(emptyList())
+    val searchBusy = MutableStateFlow(false)
+    val searchFailed = MutableStateFlow(0)
+    private var searchJob: Job? = null
+
+    /** Breadth-first filename search on all servers at once; hits stream into [searchHits]. Safe to call on every keystroke. */
+    fun searchAll(q: String) {
+        searchJob?.cancel(); searchHits.value = emptyList(); searchFailed.value = 0
+        val needle = q.trim()
+        if (needle.length < 2) { searchBusy.value = false; return }
+        searchBusy.value = true
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
+            val me = coroutineContext[Job]!!
+            try {
+                delay(400)   // debounce typing
+                coroutineScope { db.destinations().list().forEach { d -> launch { searchOne(d, needle, me) } } }
+            } finally { if (searchJob === me) searchBusy.value = false }
+        }
+    }
+
+    private fun searchOne(d: Destination, needle: String, job: Job) {
+        try {
+            app.pool.use(d) { c ->
+                val queue = ArrayDeque<Pair<String, Int>>().apply { add("" to 0) }
+                val deadline = System.currentTimeMillis() + 90_000
+                while (queue.isNotEmpty() && job.isActive && System.currentTimeMillis() < deadline && searchHits.value.size < 300) {
+                    val (p, depth) = queue.removeFirst()
+                    val list = try { c.list(p) } catch (e: Exception) { if (p.isEmpty()) throw e else continue }
+                    val hits = list.filter { it.name.contains(needle, true) }.map { SearchHit(d, it) }
+                    if (hits.isNotEmpty()) searchHits.update { it + hits }
+                    list.filter { it.isDir && depth < 15 && !it.name.startsWith(".") && it.name != "@eaDir" && it.name != "#recycle" }.forEach { queue.add(it.path to depth + 1) }
+                }
+            }
+        } catch (e: Exception) { if (job.isActive) searchFailed.update { it + 1 } }
+    }
 
     // ---- discovery ----
     val found = MutableStateFlow<List<FoundServer>>(emptyList())

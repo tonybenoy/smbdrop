@@ -40,7 +40,8 @@ val ErrLight = Color(0xFFD83A3A); val ErrDark = Color(0xFFFF6B6B)
 data class Glass(val realBlur: Boolean, val reduced: Boolean, val off: Boolean, val hazeState: HazeState, val dark: Boolean)
 val LocalGlass = compositionLocalOf<Glass> { error("no glass") }
 
-val Shapes28 = RoundedCornerShape(28.dp)
+/** Standard corner radius for cards and tiles (name kept from the old, rounder design). */
+val Shapes28 = RoundedCornerShape(16.dp)
 val Pill = RoundedCornerShape(50)
 
 @Composable
@@ -72,39 +73,15 @@ fun SmbTheme(theme: String, glassMode: String, language: String = "system", cont
 @Composable fun warning() = if (LocalGlass.current.dark) WarnDark else WarnLight
 @Composable fun danger() = if (LocalGlass.current.dark) ErrDark else ErrLight
 
-/** Glass material: backdrop blur + tint + edge highlight + soft shadow. Falls back to near-opaque tint. */
+/** Flat tonal surface (the old glass material is gone). Kept as a modifier so existing call sites stay simple. */
 @Composable
-fun Modifier.glass(shape: Shape = Shapes28, blur: Dp = 24.dp, strong: Boolean = false): Modifier {
-    val g = LocalGlass.current
-    val accent = MaterialTheme.colorScheme.primary
-    // "strong" is for surfaces that carry lots of text over arbitrary content (the share card): much more opaque tint.
-    val clear = if (g.dark) Color(0xFF0B0D12).copy(alpha = if (strong) 0.96f else 0.32f) else Color.White.copy(alpha = if (strong) 0.97f else 0.16f)
-    val solid = if (g.dark) Color(0xFF14161C).copy(alpha = if (strong) 0.98f else 0.92f) else Color.White.copy(alpha = if (strong) 0.98f else 0.88f)
-    val edge = Brush.linearGradient(listOf(Color.White.copy(alpha = if (g.dark) 0.22f else 0.55f), Color.Transparent))
-    var m = this.shadow(if (g.off) 0.dp else 12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f)).clip(shape)
-    m = if (g.realBlur && !strong) {   // "strong" surfaces (share card) sit in their own window: nothing to blur, so use a solid surface
-        m.hazeEffect(g.hazeState, HazeStyle(backgroundColor = MaterialTheme.colorScheme.surface,
-            tint = HazeTint(clear.compositeOver(accent.copy(alpha = 0.06f))), blurRadius = blur, noiseFactor = 0.02f))
-    } else m.background(solid)
-    return m.border(BorderStroke(1.dp, edge), shape)
-}
+fun Modifier.glass(shape: Shape = Shapes28, blur: Dp = 24.dp, strong: Boolean = false): Modifier =
+    this.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer)
 
-
-/** Soft aurora gradient in the accent hue behind everything, giving the glass something to refract. */
+/** Plain themed background behind every screen. */
 @Composable
 fun Aurora(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val g = LocalGlass.current
-    val a = MaterialTheme.colorScheme.primary
-    val bg = MaterialTheme.colorScheme.background
-    Box(modifier.fillMaxSize().background(bg)) {
-        Box(Modifier.fillMaxSize().hazeSource(g.hazeState)) {
-            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(a.copy(alpha = if (g.dark) 0.28f else 0.22f), Color.Transparent),
-                center = androidx.compose.ui.geometry.Offset(200f, 100f), radius = 1100f)))
-            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f), Color.Transparent),
-                center = androidx.compose.ui.geometry.Offset(1000f, 1800f), radius = 1000f)))
-            content()
-        }
-    }
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), content = content)
 }
 
 val springSpec = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)

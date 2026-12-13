@@ -115,8 +115,6 @@ fun SettingsScreen(vm: AppVm, onLockChanged: () -> Unit, onTutorial: () -> Unit 
             SettingsCard("Appearance") {
                 Text(tr("Theme")); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (t, l) -> FilterChip(s.theme == t, { scope.launch { vm.prefs.setTheme(t) } }, { Text(tr(l)) }) } }
-                Text(tr("Glass intensity")); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("full" to "Full", "reduced" to "Reduced", "off" to "Off").forEach { (t, l) -> FilterChip(s.glass == t, { scope.launch { vm.prefs.setGlass(t) } }, { Text(tr(l)) }) } }
                 Text(tr("Language")); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     I18n.languages.forEach { (code, name) -> FilterChip(s.language == code, { scope.launch { vm.prefs.setLanguage(code) } }, { Text(if (code == "system") tr(name) else name) }) } }
             }

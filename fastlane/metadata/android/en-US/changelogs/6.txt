@@ -1,0 +1,1 @@
+New design: cleaner, flatter look with a standard bottom navigation bar and real icons. Search all your servers by name, with type filters and recent searches. Better selection bar in Browse, folder picker for Move, undo for Move and Rename, folder downloads, server colour badges with separate status dots. Fixed crashes when scrolling folders with many photos or videos.

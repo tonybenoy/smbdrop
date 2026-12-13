@@ -221,6 +221,9 @@ object Thumbs {
         in imageExt -> "image"; in videoExt -> "video"; "pdf" -> "pdf"; else -> null
     }
 
+    /** Shared by every thumbnail list so scrolling can never run more than a few loads (and decodes) at once. */
+    val gate = kotlinx.coroutines.sync.Semaphore(3)
+
     private val handler by lazy { Handler(HandlerThread("smb-thumbs").apply { start() }.looper) }
 
     fun get(c: android.content.Context, app: App, d: Destination, path: String, px: Int): java.io.File? {

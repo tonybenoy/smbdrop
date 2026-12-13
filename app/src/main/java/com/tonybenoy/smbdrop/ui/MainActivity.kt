@@ -104,25 +104,23 @@ fun Root(vm: AppVm, onLockChanged: () -> Unit) {
     if (needsOnboarding) { Onboarding(vm, onSkip = { skipped = true }); return }
     if (tutorial) { Tutorial { tutorial = false; scope.launch { vm.prefs.setTutorialSeen(true) } }; return }
 
-    Box(Modifier.fillMaxSize()) {
-        Aurora {
+    Column(Modifier.fillMaxSize()) {
+        Aurora(Modifier.weight(1f)) {
             val reduce = rememberReduceMotion()
             androidx.compose.animation.AnimatedContent(tab, transitionSpec = {
                 if (reduce) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
             }, label = "tab") { t ->
                 when (t) {
-                    0 -> HomeScreen(vm, { queue = true }, { tab = 3 })
-                    1 -> BrowseScreen(vm) { tab = 3 }
+                    0 -> HomeScreen(vm, { queue = true }, { tab = 3 }) { id -> vm.browseDestId = id; vm.browsePath = ""; tab = 1 }
+                    1 -> BrowseScreen(vm, { queue = true }) { tab = 3 }
                     2 -> BackupScreen(vm)
                     else -> SettingsScreen(vm, onLockChanged) { tutorial = true }
                 }
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (open.isNotEmpty()) TransferPill(open, { queue = true })
-            GlassNavBar(tab, { tab = it })
-        }
+        if (open.isNotEmpty()) TransferPill(open, { queue = true })
+        AppNavBar(tab, { tab = it })
     }
     if (queue) QueueSheet(vm) { queue = false }
 }

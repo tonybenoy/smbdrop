@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -25,7 +26,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit) {
+fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit, openServer: (Long) -> Unit = {}) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val open by vm.open.collectAsState(); val dests by vm.destinations.collectAsState()
     val online by vm.online.collectAsState(); val today by vm.uploadedToday.collectAsState()
@@ -57,7 +58,7 @@ fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit) {
         if (!granted && !notifOk) openNotifSettings()   // denied for good → send the user to the settings page
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 140.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { ScreenTitle(status, if (today > 0) (if (today == 1) tr("1 file uploaded in the last 24 h") else trf("%1\$d files uploaded in the last 24 h", today)) else "SMB Drop") }
         if (!notifOk) item { Box(Modifier.padding(horizontal = 20.dp)) {
             StatusCard(tr("Notifications are off"), tr("Transfer progress won't show."), warning(), tr("Allow notifications")) {
@@ -89,9 +90,9 @@ fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit) {
                 Text(tr("Servers"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 dests.forEach { d ->
                     val on = online[d.id]
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(when (on) { true -> success(); false -> danger(); else -> Color.Gray }))
-                        Text(d.nickname, Modifier.weight(1f)); Text(when (on) { true -> tr("Online"); false -> tr("Offline"); else -> "…" }, style = MaterialTheme.typography.bodyMedium)
+                    Row(Modifier.fillMaxWidth().clickable { openServer(d.id) }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DestChip(d)
+                        Spacer(Modifier.weight(1f)); StatusDot(on); Text(when (on) { true -> tr("Online"); false -> tr("Offline"); else -> "…" }, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -106,7 +107,10 @@ fun HomeScreen(vm: AppVm, openQueue: () -> Unit, openSettingsTab: () -> Unit) {
             }
         }
         if (done.isNotEmpty()) {
-            item { Box(Modifier.padding(horizontal = 20.dp)) { SectionLabel(tr("Recent uploads")) } }
+            item { Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectionLabel(tr("Recent uploads")) }
+                TextButton({ vm.clearDone() }) { Text(tr("Clear")) }
+            } }
             items(done.take(8), key = { it.id }) { i ->
                 Row(Modifier.animateItem().padding(horizontal = 20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TransferThumb(vm, i, dests.firstOrNull { it.id == i.destinationId }, if (i.direction == "up") "✓" else "⬇")
@@ -197,12 +201,16 @@ fun TransferThumb(vm: AppVm, i: TransferItem, d: Destination?, glyph: String, si
     val kind = com.tonybenoy.smbdrop.provider.Thumbs.kind(i.name)
     var bmp by remember(i.id, i.state) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     if (kind != null) LaunchedEffect(i.id, i.state, d?.id) {
-        bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val remotePath = if (i.direction == "up") i.targetPath else i.sourceUri
-            val fromServer = d != null && (i.state == TState.DONE || i.direction != "up")
-            val b = if (fromServer) com.tonybenoy.smbdrop.provider.Thumbs.get(ctx, vm.app, d!!, remotePath, 128)?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
-                    else localThumb(ctx, android.net.Uri.parse(i.sourceUri), i.name, 128)
-            b?.asImageBitmap()
+        bmp = com.tonybenoy.smbdrop.provider.Thumbs.gate.withPermit {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val remotePath = if (i.direction == "up") i.targetPath else i.sourceUri
+                    val fromServer = d != null && (i.state == TState.DONE || i.direction != "up")
+                    val b = if (fromServer) com.tonybenoy.smbdrop.provider.Thumbs.get(ctx, vm.app, d!!, remotePath, 128)?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+                            else localThumb(ctx, android.net.Uri.parse(i.sourceUri), i.name, 128)
+                    b?.asImageBitmap()
+                } catch (t: OutOfMemoryError) { null }
+            }
         }
     }
     Box(Modifier.size(size).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {

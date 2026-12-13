@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,26 +32,15 @@ fun fmtBytes(b: Long) = TransferWorker.fmt(b)
 fun fmtEta(secs: Long): String = when { secs < 60 -> trf("%1\$d s", secs); secs < 3600 -> trf("%1\$d min", secs / 60); else -> trf("%1\$d h %2\$d min", secs / 3600, (secs % 3600) / 60) }
 
 data class Tab(val label: String, val icon: ImageVector)
-val Tabs = listOf(Tab("Home", Icons.Filled.Home), Tab("Browse", Icons.Filled.Search), Tab("Backup", Icons.Filled.Refresh), Tab("Settings", Icons.Filled.Settings))
+val Tabs = listOf(Tab("Home", Icons.Filled.Home), Tab("Browse", Icons.Filled.Folder), Tab("Backup", Icons.Filled.CloudUpload), Tab("Settings", Icons.Filled.Settings))
 
-/** Floating pill-shaped glass navigation bar, 12 dp above the system bar. */
+/** Standard Material 3 bottom navigation bar. */
 @Composable
-fun GlassNavBar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.padding(bottom = 12.dp).navigationBarsPadding().glass(Pill).padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
+fun AppNavBar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    NavigationBar(modifier) {
         Tabs.forEachIndexed { i, t ->
-            val sel = i == selected
-            val bg by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent, label = "nav")
-            Row(
-                Modifier.clip(Pill).background(bg).clickable { onSelect(i) }.defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
-                    .padding(horizontal = 14.dp).semantics { contentDescription = tr(t.label) },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(t.icon, null, tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                AnimatedVisibility(sel) { Text(tr(t.label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-            }
+            NavigationBarItem(selected = i == selected, onClick = { onSelect(i) }, icon = { Icon(t.icon, null) }, label = { Text(tr(t.label)) },
+                modifier = Modifier.semantics { contentDescription = tr(t.label) })
         }
     }
 }
@@ -72,20 +62,22 @@ fun TransferPill(items: List<TransferItem>, onClick: () -> Unit, modifier: Modif
         failed > 0 -> trf("%1\$d failed", failed)
         else -> trf("%1\$d paused", paused)
     }
-    val g = LocalGlass.current
-    Box(modifier.glass(Pill, 20.dp).clickable(onClick = onClick).semantics { contentDescription = trf("Transfer queue: %1\$s", text) }) {
-        Box(Modifier.matchParentSize().fillMaxWidth(anim).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)).align(Alignment.CenterStart))
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (failed > 0 && active.isEmpty()) "⚠" else if (active.isNotEmpty()) "⬆" else "⏸")
-            Text(text, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+    Surface(modifier.fillMaxWidth().clickable(onClick = onClick).semantics { contentDescription = trf("Transfer queue: %1\$s", text) }, color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(if (failed > 0 && active.isEmpty()) Icons.Filled.Warning else if (active.isNotEmpty()) Icons.Filled.CloudUpload else Icons.Filled.Pause, null, Modifier.size(20.dp))
+                Text(text, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                Icon(Icons.Filled.KeyboardArrowUp, null)
+            }
+            if (active.isNotEmpty()) LinearProgressIndicator(progress = { anim }, Modifier.fillMaxWidth())
         }
     }
 }
 
 @Composable
 fun ScreenTitle(text: String, sub: String? = null, modifier: Modifier = Modifier, hPad: androidx.compose.ui.unit.Dp = 20.dp) {
-    Column(modifier.statusBarsPadding().padding(horizontal = hPad, vertical = 16.dp)) {
-        Text(text, style = MaterialTheme.typography.displayLarge)
+    Column(modifier.statusBarsPadding().padding(horizontal = hPad, vertical = 12.dp)) {
+        Text(text, style = MaterialTheme.typography.headlineMedium)
         if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -93,7 +85,7 @@ fun ScreenTitle(text: String, sub: String? = null, modifier: Modifier = Modifier
 @Composable
 fun Card28(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val m = modifier.fillMaxWidth().clip(Shapes28).background(MaterialTheme.colorScheme.surfaceContainer).let { if (onClick != null) it.clickable(onClick = onClick) else it }
-    Column(m.padding(18.dp), content = content)
+    Column(m.padding(16.dp), content = content)
 }
 
 /** Solid card with a coloured left edge for warnings/errors, each with one action. */
@@ -109,13 +101,21 @@ fun StatusCard(title: String, body: String, color: Color, action: String? = null
     }
 }
 
+/** Server badge: the pill is filled with the server's own colour. Status is never shown here, only by [StatusDot]. */
 @Composable
 fun DestChip(d: Destination?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    val m = modifier.clip(Pill).background(MaterialTheme.colorScheme.surfaceContainerHigh).let { if (onClick != null) it.clickable(onClick = onClick) else it }
-    Row(m.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(d?.colour ?: 0xFF888888.toInt())))
-        Text(d?.nickname ?: tr("Choose destination"), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val fill = d?.let { Color(it.colour) } ?: MaterialTheme.colorScheme.surfaceContainerHigh
+    val ink = if (d == null) MaterialTheme.colorScheme.onSurface else if (fill.luminance() > 0.5f) Color.Black else Color.White
+    val m = modifier.clip(Pill).background(fill).let { if (onClick != null) it.clickable(onClick = onClick) else it }
+    Row(m.padding(horizontal = 14.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(d?.nickname ?: tr("Choose destination"), style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Connection status only: green online, red offline, grey unknown. */
+@Composable
+fun StatusDot(online: Boolean?) {
+    Box(Modifier.size(10.dp).clip(CircleShape).background(when (online) { true -> success(); false -> danger(); else -> Color.Gray }))
 }
 
 @Composable
@@ -152,32 +152,24 @@ fun rememberReduceMotion(): Boolean {
 /** Friendly empty state: a glass medallion that springs in, a title, an optional hint and one action. */
 @Composable
 fun EmptyState(emoji: String, title: String, action: String? = null, hint: String? = null, onAction: () -> Unit = {}) {
-    val reduce = rememberReduceMotion()
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val scale by animateFloatAsState(if (shown || reduce) 1f else 0.5f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow), label = "es")
-    val alpha by animateFloatAsState(if (shown || reduce) 1f else 0f, tween(280), label = "ea")
-    val bob by rememberInfiniteTransition(label = "bob").animateFloat(0f, if (reduce) 0f else -6f,
-        infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bobv")
-    Column(Modifier.fillMaxWidth().padding(32.dp).graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale },
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(104.dp).graphicsLayer { translationY = bob }.clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center) { Text(emoji, fontSize = 48.sp) }
+    val icon = when (emoji) { "📂" -> Icons.Filled.FolderOpen; "🔎" -> Icons.Filled.Search; else -> null }
+    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(88.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer) else Text(emoji, fontSize = 40.sp)
+        }
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (action != null) FilledTonalButton(onAction, shape = Pill) { Text(action) }
     }
 }
 
-/** Bottom sheet drawn as glass. */
+/** Standard Material 3 modal bottom sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val g = LocalGlass.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = if (g.dark) Color(0xFF14161C).copy(alpha = if (g.off) 1f else 0.94f) else Color.White.copy(alpha = if (g.off) 1f else 0.94f),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         content = { Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(), content = content) },
     )
 }

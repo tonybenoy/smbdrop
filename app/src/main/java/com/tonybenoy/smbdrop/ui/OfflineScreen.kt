@@ -67,7 +67,7 @@ fun OfflineScreen(vm: AppVm, onClose: () -> Unit) {
             }
         } else {
             val files = remember(dir, items) { dir!!.listFiles()?.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }) ?: emptyList() }
-            LazyColumn(contentPadding = PaddingValues(bottom = 140.dp)) {
+            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(files.filter { !it.name.endsWith(".part") }, key = { it.path }) { f ->
                     Row(Modifier.fillMaxWidth().clickable { if (f.isDirectory) dir = f else open(f) }.padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(if (f.isDirectory) "📁" else "📄"); Text(f.name, Modifier.weight(1f)); if (f.isFile) Text(fmtBytes(f.length()), style = MaterialTheme.typography.bodySmall)
