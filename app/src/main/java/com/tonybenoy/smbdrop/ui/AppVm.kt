@@ -160,6 +160,13 @@ class AppVm(val a: Application) : AndroidViewModel(a) {
         }
     }
 
+    /** Removes every remembered encryption password. Encryption stays on; uploads ask again. */
+    suspend fun forgetPasswords() {
+        prefs.forgetVault()
+        db.destinations().list().forEach { db.destinations().update(it.copy(encSecret = "")) }
+        db.backups().all().first().forEach { db.backups().update(it.copy(encSecret = "")) }
+    }
+
     // ---- queue ----
     fun pause(i: TransferItem) = viewModelScope.launch { db.transfers().setState(i.id, TState.PAUSED) }
     fun resume(i: TransferItem) = viewModelScope.launch { db.transfers().requeue(i.id); Scheduler.kick(a) }

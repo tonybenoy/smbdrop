@@ -34,6 +34,8 @@ data class Settings(
     val windowOverrideUntil: Long = 0,
     val backupDays: Int = 127,             // bit 0 = Monday … bit 6 = Sunday
     val hideBatteryBanner: Boolean = false,
+    val encAuth: Boolean = true,           // fingerprint / PIN before a saved password opens a file
+    val vault: Set<String> = emptySet(),   // remembered passwords, each Keystore-encrypted
 )
 
 class Prefs(private val c: Context) {
@@ -47,6 +49,7 @@ class Prefs(private val c: Context) {
         val paused = longPreferencesKey("paused"); val onb = booleanPreferencesKey("onb")
         val wifi = stringPreferencesKey("wifi"); val night = booleanPreferencesKey("night")
         val bat = intPreferencesKey("bat"); val tut = booleanPreferencesKey("tut"); val lang = stringPreferencesKey("lang"); val wStart = intPreferencesKey("wStart"); val wEnd = intPreferencesKey("wEnd"); val wOver = longPreferencesKey("wOver"); val wDays = intPreferencesKey("wDays"); val hideBatt = booleanPreferencesKey("hideBatt")
+        val encAuth = booleanPreferencesKey("encAuth"); val vault = stringSetPreferencesKey("vault")
     }
 
     val flow: Flow<Settings> = c.store.data.map { p ->
@@ -54,12 +57,15 @@ class Prefs(private val c: Context) {
             p[K.theme] ?: "system", p[K.glass] ?: "full", p[K.conc] ?: 2, p[K.defDest] ?: 0,
             p[K.ask] ?: false, p[K.mobile] ?: false, p[K.bio] ?: false, p[K.hash] ?: false,
             p[K.nP] ?: true, p[K.nD] ?: true, p[K.nE] ?: true, p[K.nB] ?: true,
-            p[K.paused] ?: 0, p[K.onb] ?: false, p[K.wifi] ?: "", p[K.night] ?: false, p[K.bat] ?: 0, p[K.tut] ?: false, p[K.lang] ?: "system", p[K.wStart] ?: (22 * 60), p[K.wEnd] ?: (7 * 60), p[K.wOver] ?: 0, p[K.wDays] ?: 127, p[K.hideBatt] ?: false,
+            p[K.paused] ?: 0, p[K.onb] ?: false, p[K.wifi] ?: "", p[K.night] ?: false, p[K.bat] ?: 0, p[K.tut] ?: false, p[K.lang] ?: "system", p[K.wStart] ?: (22 * 60), p[K.wEnd] ?: (7 * 60), p[K.wOver] ?: 0, p[K.wDays] ?: 127, p[K.hideBatt] ?: false, p[K.encAuth] ?: true, p[K.vault] ?: emptySet(),
         )
     }
 
     suspend fun get(): Settings = flow.first()
 
+    suspend fun setEncAuth(v: Boolean) = c.store.edit { it[K.encAuth] = v }
+    suspend fun remember(secret: String) = c.store.edit { it[K.vault] = (it[K.vault] ?: emptySet()) + secret }
+    suspend fun forgetVault() = c.store.edit { it.remove(K.vault) }
     suspend fun setTheme(v: String) = c.store.edit { it[K.theme] = v }
     suspend fun setGlass(v: String) = c.store.edit { it[K.glass] = v }
     suspend fun setConcurrency(v: Int) = c.store.edit { it[K.conc] = v.coerceIn(1, 4) }

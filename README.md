@@ -32,9 +32,10 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
 - **Routing rules and bookmarks** — route by file type, extension or source app with `{yyyy}/{MM}/{dd}` templates; bookmark folders and pick them in one tap from the share card.
 - **Automatic backup** — camera, screenshots or any folder; Wi-Fi only, charging only, chosen networks, minimum battery, and a custom time window on chosen days. Never uploads the same file twice, and can free up phone space once files are verified on the server.
 - **Browse, copy, keep offline** — list or grid with photo, video and PDF thumbnails, search, sort, rename / move / delete (with undo), server-to-server copy, and folders available offline.
+- **Optional password encryption** — AES-256 ZIP (opens with 7-Zip, WinRAR, Keka) or [age](https://age-encryption.org), per server, per upload or per backup folder. Saved passwords unlock with fingerprint or PIN. File names stay visible, a forgotten password can't be recovered, and server-to-server copies are not encrypted.
 - **System file picker** — your server appears in Android's own picker, so Gmail, Docs and other apps can open and save files on it.
 - **Private by design** — passwords are encrypted with the Android Keystore, optional biometric lock, SMB 2/3 only, no analytics, no network traffic except to the server you configure.
-- **Liquid-glass design** with Material You colours, dark mode, and a frosted fallback on older or low-RAM phones.
+- **Clean Material 3 design** with Material You colours and dark mode.
 - **Translations** — English, Español, Deutsch, Français, हिन्दी (switchable in Settings).
 
 ## Quick start
@@ -42,6 +43,18 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
 2. Sign in (user / guest / `DOMAIN\user`), pick a share, and tap **Test & save**.
 3. In any app, tap **Share → SMB Drop**. Files go to the folder your routing rules pick; change it from the share card or bookmark your favourite folders.
 4. Optional: **Backup → Add source** for your camera, then set Wi-Fi / charging / time-window rules in Settings.
+
+## Encrypted uploads
+Turn it on in a server's settings (**Encrypt uploads**), for one upload on the share card (**Encrypt with password**), from Browse (**⋮ → Upload with password…**) or for one backup folder (**Own encryption password**).
+
+| Format | On your computer | Good to know |
+| --- | --- | --- |
+| **ZIP (AES-256)**, `photo.jpg.zip` | 7-Zip, WinRAR, Keka | Most compatible. The built-in Windows and macOS unzippers generally can't open it. Its key derivation is weak, so use a long password of letters, numbers and symbols. |
+| **age**, `photo.jpg.age` | `age -d photo.jpg.age > photo.jpg` ([age](https://age-encryption.org)) | Much harder to guess. Files made by other tools with very heavy key derivation may need more memory than a phone has. |
+
+In the app, **Download** and **Open** (up to 100 MB) decrypt. Saved passwords are tried after your fingerprint or PIN; uploads and backups use them without asking. A password you don't save is kept, encrypted, only until the upload has finished.
+
+Not covered: file and folder names stay readable, server-to-server copies are not encrypted, thumbnails, offline copies and the system file picker show the encrypted file, and **a forgotten password cannot be recovered**.
 
 ## Install
 | Source | Status |
@@ -71,8 +84,8 @@ Single `app` module; packages mirror the design in [`docs/PLAN.md`](docs/PLAN.md
 | `discovery` | mDNS + port-445 sweep, reachability |
 | `provider` | `DocumentsProvider` for the system file picker, thumbnail cache |
 | `share` | share-sheet activity |
-| `data` | Room database, DataStore settings, Keystore wrapper |
-| `ui` | Compose screens, glass theme, tutorial, translations |
+| `data` | Room database, DataStore settings, Keystore wrapper, age and AES ZIP encryption |
+| `ui` | Compose screens, theme, password unlock, tutorial, translations |
 
 Good to know: servers on a non-standard port use `host:port`; SMB1 is intentionally unsupported; servers that don't expose share listing (`IPC$`) still work — type the share name by hand.
 
@@ -85,12 +98,12 @@ Releases are automated (`.github/workflows/release.yml`). To publish a new versi
 The workflow then runs the tests, builds and signs the APK, checks that they match the version, publishes a GitHub release with checksums and creates the `v<versionName>` tag. F-Droid watches those tags and builds its own copy automatically. **Actions → release → Run workflow** (dry run on) rehearses everything with a throwaway key and publishes nothing. The Play Store bundle (AAB) is signed with a separate upload key and built locally — see [`store/release-checklist.md`](store/release-checklist.md).
 
 ## Status and limitations
-SMB Drop is a young project (v1.0.0) developed and tested on a single physical device against Samba. Lightly tested or untested so far: video thumbnails, server-to-server copy, undo delete, other Android versions and other NAS brands. Spanish, French and Hindi were written without a native review. Bug reports from real setups are very welcome — please include the app version, Android version and server type.
+SMB Drop is a young project developed and tested on a single physical device against Samba. Lightly tested or untested so far: video thumbnails, server-to-server copy, undo delete, encrypted uploads (new in 1.1.0), other Android versions and other NAS brands. Spanish, French and Hindi were written without a native review. Bug reports from real setups are very welcome — please include the app version, Android version and server type.
 
 ## Contributing
 Issues and pull requests are welcome.
 - **Translations:** strings are looked up by their English text. Add or fix a language in `app/src/main/assets/i18n/<code>.json` (keys are the English strings; keep `%1$s`-style placeholders), then register the code in `I18n.languages` and `res/xml/locales_config.xml`.
-- **Tests:** `./gradlew :app:testDebugUnitTest` (routing, templates and name handling are unit-tested).
+- **Tests:** `./gradlew :app:testDebugUnitTest` (routing, templates, name handling and encryption are unit-tested).
 - **Screenshots:** `tools/capture-screenshot.sh` crops the status bar so nothing personal leaks. Only photograph a build connected to demo data, never your real server.
 
 ## Privacy

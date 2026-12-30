@@ -132,6 +132,10 @@ fun SettingsScreen(vm: AppVm, onLockChanged: () -> Unit, onTutorial: () -> Unit 
         item {
             SettingsCard("Security") {
                 SwitchRow(tr("Lock with fingerprint"), tr("Also hides the app from screenshots and recents"), s.biometricLock) { scope.launch { vm.prefs.setBiometric(it); onLockChanged() } }
+                SwitchRow(tr("Fingerprint or PIN for saved passwords"), tr("Asked before a saved password opens an encrypted file"), s.encAuth) { on ->
+                    scope.launch { if (on || authenticate(ctx, tr("Unlock saved passwords"))) vm.prefs.setEncAuth(on) }
+                }
+                TextButton({ scope.launch { vm.forgetPasswords() } }) { Text(tr("Forget saved encryption passwords"), color = danger()) }
             }
         }
 

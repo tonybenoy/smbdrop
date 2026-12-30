@@ -25,6 +25,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.FileInputStream
+import java.io.InputStream
 import java.security.MessageDigest
 
 class TransferWorker(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
@@ -91,12 +92,16 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
             } catch (e: Exception) {
                 handleError(item, e)
             }
+            dao.forgetSecrets()
         }
     }
 
     private suspend fun handleError(item: TransferItem, e: Exception) {
         if (e is PausedException) return
-        val err = e.toSmbError()
+        val err = when (e) {
+            is BadPassword, is BadFile -> SmbError.Protocol(e.message!!)
+            else -> e.toSmbError()
+        }
         val cur = dao.get(item.id) ?: return
         if (cur.state == TState.PAUSED) return
         val attempts = cur.attempts + 1
@@ -170,15 +175,27 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
         var finalPath = (if (dir.isEmpty()) "" else "$dir/") + finalName
         var alreadyThere = false
 
+        // Never fall back to plain text: without the password the upload fails.
+        val password = passwordFor(item, dest)
+
         // The real part-file size on the server wins over our saved counter.
         val remotePart = if (conn.fileExists(partPath)) conn.size(partPath) else 0L
-        val (input, srcSize) = try { openSource(uri, remotePart) } catch (e: Exception) { throw SmbError.Protocol("Couldn't read the shared file") }
-        val total = if (item.size > 0) item.size else srcSize
-        var offset = remotePart
-        if (total in 1 until offset) { offset = 0; input.close(); return restartFromZero(item) }
+        val input: InputStream
+        val total: Long
+        var offset: Long
+        var plainSize = -1L
+        if (password == null) {
+            val (src, srcSize) = readSource(uri, remotePart)
+            input = src; total = if (item.size > 0) item.size else srcSize; offset = remotePart
+        } else {
+            plainSize = exactSize(uri)
+            val plan = encryptFrom(conn, uri, partPath, remotePart, item.encFormat, password, Lock.plainName(finalName), plainSize)
+            input = plan.stream; offset = plan.offset; total = plan.key.cipherSize(plainSize)
+        }
+        if (total in 1 until offset) { input.close(); return restartFromZero(item) }
 
         input.use { inp ->
-            val file = conn.openWrite(partPath)
+            val file = conn.openWrite(partPath, truncate = offset == 0L)
             file.use { f ->
                 val buf = ByteArray(1 shl 20)
                 var lastSave = offset
@@ -207,7 +224,8 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 if (item.conflict == "REPLACE" && conn.fileExists(finalPath)) conn.delete(finalPath, false)
                 else if (item.conflict != "REPLACE" && conn.fileExists(finalPath)) {
                     // Resumed upload whose target appeared meanwhile (e.g. an earlier attempt finished its rename as the connection dropped).
-                    if (conn.size(finalPath) == offset) alreadyThere = true
+                    // Encrypted files of equal length can differ (another password), so their headers, with the random salt, must match too.
+                    if (conn.size(finalPath) == offset && (password == null || conn.openRead(finalPath).use { head(it) }.contentEquals(head(f)))) alreadyThere = true
                     else if (item.conflict == "SKIP") alreadyThere = true
                     else { var n = 2; val base = if (dir.isEmpty()) "" else "$dir/"; while (conn.fileExists(base + Names.numbered(name, n))) n++; finalPath = base + Names.numbered(name, n) }
                 }
@@ -215,15 +233,65 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
             }
             if (alreadyThere) runCatching { conn.delete(partPath, false) }
         }
-        if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath)
+        if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath, item.encFormat, password)
 
         dao.update((dao.get(item.id) ?: item).copy(state = TState.DONE, bytesDone = offset, size = offset, error = null,
             targetPath = finalPath, speed = 0))
         item.sourceKey?.let {
-            app.db.uploaded().put(UploadedFile(it, offset, item.sourceModified, finalPath, dest.id, sourceUri = item.sourceUri))
+            app.db.uploaded().put(UploadedFile(it, if (password == null) offset else plainSize, item.sourceModified, finalPath, dest.id, sourceUri = item.sourceUri))
         }
         if (item.uriIsTemp()) runCatching { java.io.File(uri.path!!).delete() }
         done++
+    }
+
+    private fun passwordFor(item: TransferItem, dest: Destination): String? =
+        if (item.encFormat.isEmpty()) null
+        else Crypto.decrypt(item.secret.ifEmpty { dest.encSecret }).ifEmpty { throw SmbError.Protocol(NO_PASSWORD) }
+
+    private fun readSource(uri: Uri, offset: Long) =
+        try { openSource(uri, offset) } catch (e: Exception) { throw SmbError.Protocol("Couldn't read the shared file") }
+
+    /** The ZIP header states the size up front, so a size remembered from queueing time is not good enough. */
+    private fun exactSize(uri: Uri): Long {
+        val (input, size) = readSource(uri, 0)
+        return input.use { s ->
+            if (size >= 0) return@use size
+            val buf = ByteArray(1 shl 18); var n = 0L
+            while (true) { val r = s.read(buf); if (r < 0) break; n += r }
+            n
+        }
+    }
+
+    private fun head(f: com.hierynomus.smbj.share.File) = ByteArray(256).also { f.read(it, 0, 0, it.size) }
+
+    private class Plan(val key: LockKey, val stream: InputStream, val offset: Long)
+
+    /**
+     * Continues an interrupted encrypted upload: rebuilds the stream from the key in the part file's header and skips what
+     * the server already has. Starts over with a new key if the last stored block differs (other password, changed source).
+     */
+    private fun encryptFrom(conn: SmbConn, uri: Uri, partPath: String, remotePart: Long, format: String, password: String, name: String, size: Long): Plan {
+        if (remotePart > 0) conn.openRead(partPath).use { f ->
+            fun remote(at: Long, n: Int): ByteArray {
+                val b = ByteArray(n); var got = 0
+                while (got < n) { val r = f.read(b, at + got, got, n - got); if (r <= 0) break; got += r }
+                return b.copyOf(got)
+            }
+            val key = try { Lock.readKey(format, remote(0, minOf(remotePart, Lock.HEADER_MAX.toLong()).toInt()).inputStream(), password) }
+                catch (e: BadFile) { null } catch (e: BadPassword) { null }
+            if (key != null && key.fits(size) && remotePart <= key.cipherSize(size)) {
+                val stream = key.encrypting(readSource(uri, 0).first)
+                val tail = minOf(remotePart, 1L shl 16).toInt()
+                val buf = ByteArray(1 shl 18); var skip = remotePart - tail
+                while (skip > 0) { val n = stream.read(buf, 0, minOf(skip, buf.size.toLong()).toInt()); if (n < 0) break; skip -= n }
+                val expected = ByteArray(tail)
+                if (skip == 0L && Age.fill(stream, expected, 0) == tail && expected.contentEquals(remote(remotePart - tail, tail)))
+                    return Plan(key, stream, remotePart)
+                stream.close()
+            }
+        }
+        val key = Lock.newKey(format, password, name, size)
+        return Plan(key, key.encrypting(readSource(uri, 0).first), 0)
     }
 
     private fun TransferItem.uriIsTemp() = sourceUri.startsWith("file:") && (sourceUri.contains("/cache/") || sourceUri.contains("/staging/"))
@@ -235,19 +303,21 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
         dao.update(item.copy(bytesDone = 0, state = TState.QUEUED))
     }
 
-    private fun verifyHash(conn: SmbConn, uri: Uri, remote: String) {
+    private fun verifyHash(conn: SmbConn, uri: Uri, remote: String, format: String, password: String?) {
         val a = MessageDigest.getInstance("SHA-256"); val b = MessageDigest.getInstance("SHA-256")
         ctx.contentResolver.openInputStream(uri)?.use { s -> val buf = ByteArray(1 shl 18); while (true) { val n = s.read(buf); if (n < 0) break; a.update(buf, 0, n) } }
-        conn.openRead(remote).use { f -> f.inputStream.use { s -> val buf = ByteArray(1 shl 18); while (true) { val n = s.read(buf); if (n < 0) break; b.update(buf, 0, n) } } }
+        conn.openRead(remote).use { f -> (if (password == null) f.inputStream else Lock.decrypting(format, f.inputStream, password)).use { s -> val buf = ByteArray(1 shl 18); while (true) { val n = s.read(buf); if (n < 0) break; b.update(buf, 0, n) } } }
         if (!a.digest().contentEquals(b.digest())) throw SmbError.Protocol("Checksum mismatch after upload")
     }
 
     private suspend fun download(item: TransferItem) {
         val dest = app.db.destinations().get(item.destinationId) ?: throw SmbError.Gone()
         val conn = app.pool.get(dest)
+        val password = passwordFor(item, dest)
         val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(Names.ext(item.name)) ?: "application/octet-stream"
         val out: java.io.OutputStream
         var finish: () -> Unit = {}
+        var discard: () -> Unit = {}
         if (Build.VERSION.SDK_INT >= 29) {
             val cv = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, item.name); put(MediaStore.Downloads.MIME_TYPE, mime)
@@ -255,13 +325,33 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
             }
             val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw SmbError.Permission()
             out = ctx.contentResolver.openOutputStream(u)!!
+            discard = { ctx.contentResolver.delete(u, null, null) }
             finish = { ctx.contentResolver.update(u, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
         } else {
             val d = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).also { it.mkdirs() }
-            out = java.io.File(d, item.name).outputStream()
+            val target = java.io.File(d, item.name)
+            out = target.outputStream()
+            discard = { target.delete() }
         }
         var offset = 0L
-        out.use { o ->
+        if (password != null) try {
+            out.use { o ->
+                conn.openRead(item.sourceUri).use { f ->
+                    Lock.decrypting(item.encFormat, f.inputStream, password).use { plain ->
+                        val buf = ByteArray(1 shl 16); var tick = System.currentTimeMillis(); var tb = 0L; var c = 0
+                        while (true) {
+                            val n = plain.read(buf)
+                            if (n < 0) break
+                            o.write(buf, 0, n); offset += n
+                            if (++c % 64 == 0) checkPaused(item.id)
+                            val now = System.currentTimeMillis()
+                            if (now - tick >= 1000) { dao.progress(item.id, offset, (offset - tb) * 1000 / (now - tick)); tick = now; tb = offset }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) { runCatching(discard); throw e }   // nothing half-decrypted or unverified stays on the phone
+        else out.use { o ->
             conn.openRead(item.sourceUri).use { f ->
                 val total = f.fileInformation.standardInformation.endOfFile
                 val buf = ByteArray(1 shl 20); var tick = System.currentTimeMillis(); var tb = 0L; var c = 0
@@ -339,6 +429,8 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
     }
 
     companion object {
+        private const val NO_PASSWORD = "No saved encryption password. Add one in the settings, or share the file again."
+
         fun fmt(b: Long): String = when {
             b >= 1L shl 30 -> "%.1f GB".format(b / 1073741824.0)
             b >= 1L shl 20 -> "%.1f MB".format(b / 1048576.0)

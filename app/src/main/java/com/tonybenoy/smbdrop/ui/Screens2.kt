@@ -117,6 +117,12 @@ fun BackupEditor(vm: AppVm, b0: BackupSource, dests: List<Destination>, onDismis
     var b by remember { mutableStateOf(b0) }
     var onlyNew by remember { mutableStateOf(b0.onlyNewFrom > 0 || b0.id == 0L) }
     var days by remember { mutableStateOf(if (b0.freeUpDays > 0) b0.freeUpDays.toString() else "") }
+    var own by remember { mutableStateOf(b0.encFormat.isNotEmpty()) }
+    var format by remember { mutableStateOf(b0.encFormat.ifEmpty { com.tonybenoy.smbdrop.data.Lock.ZIP }) }
+    var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    val hadKey = b0.encSecret.isNotEmpty()
+    val lockOk = !own || (password == repeat && (password.isNotEmpty() || hadKey))
     GlassSheet(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(b.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -130,11 +136,20 @@ fun BackupEditor(vm: AppVm, b0: BackupSource, dests: List<Destination>, onDismis
             SwitchRow(tr("Only while charging"), null, b.chargingOnly) { b = b.copy(chargingOnly = it) }
             if (b.id == 0L || b.onlyNewFrom == 0L) SwitchRow(tr("Only new files from now"), tr("Skip everything already on the phone"), onlyNew) { onlyNew = it }
             OutlinedTextField(days, { days = it.filter(Char::isDigit) }, label = { Text(tr("Free up phone copies after N days (empty = never)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            SwitchRow(tr("Own encryption password"), tr("Off: follows the server's encryption setting"), own) { own = it }
+            if (own) {
+                FormatChips(format) { format = it }
+                PasswordField(password, if (hadKey) tr("Encryption password (leave empty to keep)") else tr("Encryption password")) { password = it }
+                PasswordField(repeat, tr("Repeat password")) { repeat = it }
+                ForgottenWarning()
+            }
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({
-                    val nb = b.copy(onlyNewFrom = if (onlyNew && b.onlyNewFrom == 0L) System.currentTimeMillis() / 1000 else if (!onlyNew) 0 else b.onlyNewFrom, freeUpDays = days.toIntOrNull() ?: 0)
+                    val nb = b.copy(onlyNewFrom = if (onlyNew && b.onlyNewFrom == 0L) System.currentTimeMillis() / 1000 else if (!onlyNew) 0 else b.onlyNewFrom, freeUpDays = days.toIntOrNull() ?: 0,
+                        encFormat = if (own) format else "",
+                        encSecret = if (!own) "" else if (password.isEmpty()) b.encSecret else com.tonybenoy.smbdrop.data.Crypto.encrypt(password))
                     vm.saveBackup(nb); onDismiss()
-                }, shape = Pill) { Text(tr("Save")) }
+                }, enabled = lockOk, shape = Pill) { Text(tr("Save")) }
                 if (b.id != 0L) TextButton({ vm.deleteBackup(b); onDismiss() }) { Text(tr("Remove"), color = danger()) }
             }
         }

@@ -262,6 +262,12 @@ fun AddServerFlow(vm: AppVm, existing: Destination? = null, onDone: (Long?) -> U
     var pass by remember { mutableStateOf("") }
     var share by remember { mutableStateOf(existing?.share ?: "") }
     var base by remember { mutableStateOf(existing?.basePath ?: "") }
+    val hadKey = !existing?.encSecret.isNullOrEmpty()
+    var encrypt by remember { mutableStateOf(!existing?.encFormat.isNullOrEmpty()) }
+    var format by remember { mutableStateOf(existing?.encFormat?.ifEmpty { null } ?: com.tonybenoy.smbdrop.data.Lock.ZIP) }
+    var keep by remember { mutableStateOf(existing?.encFormat.isNullOrEmpty() || hadKey) }
+    var encPass by remember { mutableStateOf("") }
+    var encRepeat by remember { mutableStateOf("") }
     var shares by remember { mutableStateOf<List<String>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -317,14 +323,27 @@ fun AddServerFlow(vm: AppVm, existing: Destination? = null, onDone: (Long?) -> U
                 shares.forEach { s -> FilterChip(share == s, { share = s }, { Text(s) }, modifier = Modifier.heightIn(min = 48.dp)) }
                 OutlinedTextField(share, { share = it }, label = { Text(tr("Share name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(base, { base = it }, label = { Text(tr("Folder inside the share (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                SwitchRow(tr("Encrypt uploads"), tr("Files are locked with a password before they leave the phone"), encrypt) { encrypt = it }
+                if (encrypt) {
+                    FormatChips(format) { format = it }
+                    SwitchRow(tr("Remember password"), if (keep) null else tr("You are asked for each upload. Automatic backup needs a saved password."), keep) { keep = it }
+                    if (keep) {
+                        PasswordField(encPass, if (hadKey) tr("Encryption password (leave empty to keep)") else tr("Encryption password")) { encPass = it }
+                        PasswordField(encRepeat, tr("Repeat password")) { encRepeat = it }
+                    }
+                    ForgottenWarning()
+                }
+                val encOk = !encrypt || !keep || (encPass == encRepeat && (encPass.isNotEmpty() || hadKey))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button({
                         busy = true
-                        val d = Destination(existing?.id ?: 0, nick.ifBlank { host }, host, share, base.trim('/'), user, domain, guest, existing?.secret ?: "", colour)
+                        val d = Destination(existing?.id ?: 0, nick.ifBlank { host }, host, share, base.trim('/'), user, domain, guest, existing?.secret ?: "", colour,
+                            encFormat = if (encrypt) format else "",
+                            encSecret = if (!encrypt || !keep) "" else if (encPass.isEmpty()) existing?.encSecret ?: "" else com.tonybenoy.smbdrop.data.Crypto.encrypt(encPass))
                         vm.test(d, if (pass.isNotEmpty()) pass else if (existing != null) null else "") { r ->
                             busy = false; result = r; if (r.ok) { vm.saveDestination(d, pass.ifEmpty { null }) { id -> step = "ok" } } else error = r.message
                         }
-                    }, enabled = share.isNotBlank() && !busy, shape = Pill) { Text(tr("Test & save")) }
+                    }, enabled = share.isNotBlank() && encOk && !busy, shape = Pill) { Text(tr("Test & save")) }
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     TextButton({ step = "login" }) { Text(tr("Back")) }
                 }

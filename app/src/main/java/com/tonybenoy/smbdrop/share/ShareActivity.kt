@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.tonybenoy.smbdrop.App
+import com.tonybenoy.smbdrop.data.Crypto
+import com.tonybenoy.smbdrop.data.Lock
+import com.tonybenoy.smbdrop.transfer.Locking
 import com.tonybenoy.smbdrop.data.Settings
 import androidx.compose.foundation.clickable
 import com.tonybenoy.smbdrop.data.Destination
@@ -99,6 +102,12 @@ class ShareActivity : ComponentActivity() {
         var pickDest by remember { mutableStateOf(false) }
         var options by remember { mutableStateOf(false) }
         var mobile by remember { mutableStateOf(false) }
+        var encryptChoice by remember { mutableStateOf<Boolean?>(null) }     // null = follow the server
+        var formatChoice by remember { mutableStateOf<String?>(null) }
+        var otherPassword by remember { mutableStateOf(false) }
+        var password by remember { mutableStateOf("") }
+        var repeat by remember { mutableStateOf("") }
+        var keepPassword by remember { mutableStateOf(false) }
         var conflict by remember { mutableStateOf("KEEP_BOTH") }
         var dupCount by remember { mutableIntStateOf(0) }
         var sent by remember { mutableStateOf<String?>(null) }
@@ -119,6 +128,23 @@ class ShareActivity : ComponentActivity() {
         val dest = dests.firstOrNull { it.id == destId }
         var dirOverride by remember { mutableStateOf<String?>(null) }
         val dir = dirOverride ?: route?.dir ?: Router.FALLBACK_DIR
+        val encrypt = encryptChoice ?: !dest?.encFormat.isNullOrEmpty()
+        val format = formatChoice ?: dest?.encFormat?.ifEmpty { null } ?: Lock.ZIP
+        val hasSaved = !dest?.encSecret.isNullOrEmpty()
+        val typing = !hasSaved || otherPassword
+        val lockReady = !encrypt || !typing || (password.isNotEmpty() && password == repeat)
+
+        /** The password goes with the queued files; it is only kept beyond that if asked to. */
+        suspend fun locking(): Locking {
+            if (!encrypt) return Locking.NONE
+            if (!typing) return Locking(format, dest!!.encSecret)
+            val secret = Crypto.encrypt(password)
+            if (keepPassword) {
+                app.prefs.remember(secret)
+                dest?.let { if (it.encSecret.isEmpty()) app.db.destinations().update(it.copy(encSecret = secret)) }
+            }
+            return Locking(format, secret)
+        }
 
         LaunchedEffect(files) {
             dupCount = withContext(Dispatchers.IO) { files.count { app.db.uploaded().get("uri:${it.uri}") != null } }
@@ -127,7 +153,7 @@ class ShareActivity : ComponentActivity() {
 
         Box(Modifier.fillMaxSize().clickableNoRipple { close() }, contentAlignment = Alignment.BottomCenter) {
             Column(
-                Modifier.fillMaxWidth().clickableNoRipple {}.navigationBarsPadding().padding(12.dp).glass(Shapes28, strong = true).padding(20.dp),
+                Modifier.fillMaxWidth().clickableNoRipple {}.statusBarsPadding().navigationBarsPadding().imePadding().padding(12.dp).glass(Shapes28, strong = true).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (sent != null) {
@@ -149,6 +175,20 @@ class ShareActivity : ComponentActivity() {
                         }
                         BookmarkChips(dests, favs) { d, p -> chosen = d.id; dirOverride = p }
                         TextButton({ browse = true }) { Text(tr("Browse folders…")) }
+                        SwitchRow(tr("Encrypt with password"), null, encrypt) { encryptChoice = it }
+                        if (encrypt) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FormatChips(format) { formatChoice = it }
+                            if (hasSaved) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(!otherPassword, { otherPassword = false }, { Text(tr("Saved password")) })
+                                FilterChip(otherPassword, { otherPassword = true }, { Text(tr("Another password")) })
+                            }
+                            if (typing) {
+                                PasswordField(password, tr("Password")) { password = it }
+                                PasswordField(repeat, tr("Repeat password")) { repeat = it }
+                                SwitchRow(tr("Remember password"), null, keepPassword) { keepPassword = it }
+                                ForgottenWarning()
+                            }
+                        }
                         if (dupCount > 0) StatusCard("$dupCount already uploaded", tr("Choose what to do with files that were sent before."), warning())
                         TextButton({ options = !options }) { Text(if (options) tr("Hide options") else tr("Options")) }
                         AnimatedVisibility(options) {
@@ -166,17 +206,17 @@ class ShareActivity : ComponentActivity() {
                                 lifecycleScope.launch {
                                     val skip = if (conflict == "SKIP") files.filter { app.db.uploaded().get("uri:${it.uri}") == null } else files
                                     val staged = stageAll(skip) { preparing = it } ?: run { failedMsg = tr("Couldn't read the shared file"); preparing = null; return@launch }
-                                    Enqueue.upload(this@ShareActivity, staged, destId!!, Names.sanitizePath(dir), "Shared files", "share", conflict, mobile)
+                                    Enqueue.upload(this@ShareActivity, staged, destId!!, Names.sanitizePath(dir), "Shared files", "share", conflict, mobile, locking = locking())
                                     sent = if (files.size == 1) trf("1 file queued to %1\$s", dest?.nickname ?: "") else trf("%1\$d files queued to %2\$s", files.size, dest?.nickname ?: "")
                                 }
-                            }, enabled = files.isNotEmpty() && destId != null, shape = Pill) { Text(tr("Send")) }
+                            }, enabled = files.isNotEmpty() && destId != null && lockReady, shape = Pill) { Text(tr("Send")) }
                             FilledTonalButton({
                                 lifecycleScope.launch {
                                     val staged = stageAll(files) { preparing = it } ?: run { failedMsg = tr("Couldn't read the shared file"); preparing = null; return@launch }
-                                    Enqueue.upload(this@ShareActivity, staged, destId!!, Names.sanitizePath(dir), "Shared files", "share", conflict, mobile, paused = true)
+                                    Enqueue.upload(this@ShareActivity, staged, destId!!, Names.sanitizePath(dir), "Shared files", "share", conflict, mobile, paused = true, locking = locking())
                                     sent = tr("Added to queue for later")
                                 }
-                            }, enabled = files.isNotEmpty() && destId != null, shape = Pill) { Text(tr("Add to queue for later")) }
+                            }, enabled = files.isNotEmpty() && destId != null && lockReady, shape = Pill) { Text(tr("Add to queue for later")) }
                         }
                     }
                 }

@@ -28,6 +28,8 @@ class App : Application() {
         discovery = Discovery(this)
         createChannels()
         scope.launch {
+            // Decrypted copies made for viewing don't outlive the app process.
+            java.io.File(cacheDir, "open").listFiles()?.forEach { java.io.File(it, "decrypted").deleteRecursively() }
             // Anything left ACTIVE from a killed process goes back to the queue.
             db.transfers().resetActive()
             Scheduler.kick(this@App)

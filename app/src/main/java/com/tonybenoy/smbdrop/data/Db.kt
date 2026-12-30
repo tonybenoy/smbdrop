@@ -20,6 +20,8 @@ data class Destination(
     val lastSeen: Long = 0,
     val online: Boolean = true,
     val lastIp: String = "",
+    val encFormat: String = "",       // "" = plain uploads, else Lock.AGE / Lock.ZIP
+    val encSecret: String = "",       // Keystore-encrypted upload password; "" = not saved, ask each time
 )
 
 @Entity
@@ -48,6 +50,8 @@ data class BackupSource(
     val freeUpDays: Int = 0,          // 0 = never
     val lastRun: Long = 0,
     val backedUp: Int = 0,
+    val encFormat: String = "",       // "" = the server's setting, else this source has its own password
+    val encSecret: String = "",
 )
 
 object TState {
@@ -80,6 +84,8 @@ data class TransferItem(
     val speed: Long = 0,
     val origin: String = "share",
     val deleteSourceAfter: Boolean = false,
+    val encFormat: String = "",       // up: encrypt while sending; down: decrypt while saving
+    val secret: String = "",          // Keystore-encrypted password, erased once the transfer is done
 )
 
 @Entity
@@ -182,6 +188,7 @@ interface TransferDao {
     @Query("UPDATE TransferItem SET state='QUEUED', error=NULL, attempts=0 WHERE state='FAILED'") suspend fun retryAllFailed()
     @Query("UPDATE TransferItem SET state='QUEUED', error=NULL, attempts=0 WHERE id=:id") suspend fun requeue(id: Long)
     @Query("UPDATE TransferItem SET priority=(SELECT IFNULL(MAX(priority),0)+1 FROM TransferItem), state='QUEUED' WHERE id=:id") suspend fun sendNow(id: Long)
+    @Query("UPDATE TransferItem SET secret='' WHERE state='DONE' AND secret!=''") suspend fun forgetSecrets()
     @Query("DELETE FROM TransferItem WHERE id=:id") suspend fun delete(id: Long)
     @Query("DELETE FROM TransferItem WHERE state='DONE'") suspend fun clearDone()
     @Query("DELETE FROM TransferItem WHERE state IN ('QUEUED','ACTIVE','PAUSED','WAITING','FAILED')") suspend fun clearOpen()
@@ -217,7 +224,7 @@ interface FavDao {
 @Database(
     entities = [Destination::class, RoutingRule::class, BackupSource::class, TransferItem::class,
         TransferBatch::class, UploadedFile::class, Favourite::class, OfflineItem::class],
-    version = 2, exportSchema = false,
+    version = 3, exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun destinations(): DestinationDao
@@ -235,7 +242,17 @@ abstract class AppDb : RoomDatabase() {
                 connection.execSQL("CREATE TABLE IF NOT EXISTS `OfflineItem` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `destinationId` INTEGER NOT NULL, `path` TEXT NOT NULL, `isDir` INTEGER NOT NULL, `name` TEXT NOT NULL, `lastSync` INTEGER NOT NULL, `bytes` INTEGER NOT NULL, `error` TEXT)")
             }
         }
+        /** 2 → 3: optional encrypted uploads. */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+                for (table in listOf("Destination", "BackupSource", "TransferItem"))
+                    connection.execSQL("ALTER TABLE `$table` ADD COLUMN `encFormat` TEXT NOT NULL DEFAULT ''")
+                for (table in listOf("Destination", "BackupSource"))
+                    connection.execSQL("ALTER TABLE `$table` ADD COLUMN `encSecret` TEXT NOT NULL DEFAULT ''")
+                connection.execSQL("ALTER TABLE `TransferItem` ADD COLUMN `secret` TEXT NOT NULL DEFAULT ''")
+            }
+        }
         fun build(c: Context) = Room.databaseBuilder(c, AppDb::class.java, "smbdrop.db")
-            .addMigrations(MIGRATION_1_2).fallbackToDestructiveMigrationOnDowngrade(true).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3).fallbackToDestructiveMigrationOnDowngrade(true).build()
     }
 }

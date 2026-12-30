@@ -16,6 +16,6 @@ Back up your camera, screenshots or any folder under your rules: Wi-Fi only, cha
 Browse your shares with thumbnails, search, sort, rename, move and delete (with undo). Copy files straight from one server to another. Keep chosen folders available offline. Your server also shows up in Android's own file picker, so other apps can open and save files on it.
 
 <b>Private and secure</b>
-Passwords are encrypted with the Android Keystore. Optional fingerprint lock. SMB 2/3 only. Open source.
+Optionally encrypt uploads with a password, as AES-256 ZIP or age. Passwords are encrypted with the Android Keystore. Optional fingerprint lock. SMB 2/3 only. Open source.
 
 Available in English, Español, Deutsch, Français and हिन्दी.

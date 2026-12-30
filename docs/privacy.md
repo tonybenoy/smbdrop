@@ -8,7 +8,7 @@ SMB Drop (`com.tonybenoy.smbdrop`) is an open-source Android app by Tony Benoy t
 **Nothing.** SMB Drop has no account system, no analytics, no advertising and no crash reporting. The developer does not receive any data from the app, and the app does not contact any server other than the one you configure.
 
 ## What the app stores on your phone
-- The servers you add: address, share name, folder, user name and the **encrypted** password. Passwords are encrypted with a key held in the Android Keystore and are only sent to your own server to sign in.
+- The servers you add: address, share name, folder, user name and the **encrypted** password. Passwords are encrypted with a key held in the Android Keystore and are only sent to your own server to sign in. If you use upload encryption, encryption passwords you save (or that wait for a queued upload) are stored the same way and are never sent anywhere.
 - Your settings, routing rules, bookmarks, the upload queue and a list of files already uploaded (so the same file is not sent twice).
 - Temporary copies of files you share into the app, kept only until they are uploaded.
 - Copies of folders you choose to keep offline, and cached thumbnails of files on your server (capped at 200 MB). You can remove both inside the app or from Android settings → Storage.

@@ -16,6 +16,7 @@ import android.webkit.MimeTypeMap
 import com.tonybenoy.smbdrop.App
 import com.tonybenoy.smbdrop.R
 import com.tonybenoy.smbdrop.data.Destination
+import com.tonybenoy.smbdrop.data.Lock
 import com.tonybenoy.smbdrop.data.TState
 import com.tonybenoy.smbdrop.data.TransferItem
 import com.tonybenoy.smbdrop.routing.Names
@@ -152,7 +153,10 @@ class SmbDocumentsProvider : DocumentsProvider() {
     /** Writes go to a temp file; on close it is uploaded through the transfer engine (REPLACE). */
     private fun openForWrite(d: Destination, path: String, mode: String): ParcelFileDescriptor {
         val tmp = java.io.File(context!!.cacheDir, "up-${System.nanoTime()}-${path.substringAfterLast('/')}")
-        if (mode.contains('a') || !mode.contains('t')) {
+        val enc = d.encFormat.isNotEmpty() && path.endsWith(Lock.suffix(d.encFormat))
+        if (enc && !mode.contains('t') && app.pool.use(d) { it.fileExists(path) && it.size(path) > 0 })
+            throw FileNotFoundException("Encrypted files can't be edited in place")
+        if (!enc && (mode.contains('a') || !mode.contains('t'))) {
             // preserve existing content for read-write opens
             runCatching { app.pool.get(d).openRead(path).use { f -> tmp.outputStream().use { o -> f.inputStream.copyTo(o) } } }
         }
@@ -161,7 +165,7 @@ class SmbDocumentsProvider : DocumentsProvider() {
                 app.db.transfers().insert(TransferItem(
                     sourceUri = android.net.Uri.fromFile(tmp).toString(), destinationId = d.id, targetPath = path,
                     name = path.substringAfterLast('/'), size = tmp.length(), conflict = "REPLACE", mobileOk = true,
-                    origin = "provider"))
+                    origin = "provider", encFormat = if (enc) d.encFormat else "", secret = if (enc) d.encSecret else ""))
                 invalidate(d.id)
                 Scheduler.kick(context!!)
             }
@@ -171,7 +175,12 @@ class SmbDocumentsProvider : DocumentsProvider() {
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         val (id, path) = parse(parentDocumentId)
         val d = dest(id)
-        val name = Names.sanitize(displayName)
+        var name = Names.sanitize(displayName)
+        if (d.encFormat.isNotEmpty() && mimeType != Document.MIME_TYPE_DIR) {
+            // No way to ask for a password from here, and saving in the clear would be worse than failing.
+            if (d.encSecret.isEmpty()) throw FileNotFoundException("Save an encryption password for this server first")
+            if (!name.endsWith(Lock.suffix(d.encFormat))) name += Lock.suffix(d.encFormat)
+        }
         val full = if (path.isEmpty()) name else "$path/$name"
         app.pool.use(d) { c ->
             if (mimeType == Document.MIME_TYPE_DIR) c.mkdirs(full)

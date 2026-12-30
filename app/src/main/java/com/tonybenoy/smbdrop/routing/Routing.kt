@@ -34,6 +34,9 @@ object Names {
 
     /** "photo.jpg" -> "photo (2).jpg" */
     fun numbered(name: String, n: Int): String {
+        // "photo.jpg.zip" -> "photo (2).jpg.zip", so the decrypted name keeps its extension.
+        val locked = com.tonybenoy.smbdrop.data.Lock.formatOfName(name)
+        if (locked != null && name.substringBeforeLast('.').contains('.')) return numbered(name.substringBeforeLast('.'), n) + ".$locked"
         val e = ext(name)
         return if (e.isEmpty()) "${stem(name)} ($n)" else "${stem(name)} ($n).${name.substringAfterLast('.')}"
     }

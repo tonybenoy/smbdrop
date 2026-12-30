@@ -1,0 +1,1 @@
+New: optional password encryption for uploads, as AES-256 ZIP or age. Set it per server, per upload or per backup folder. Passwords can be remembered or not; saved ones unlock with fingerprint or PIN when you open or download a file. File names stay visible, and a forgotten password cannot be recovered. Server-to-server copies are not encrypted.

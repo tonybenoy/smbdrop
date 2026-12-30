@@ -4,12 +4,18 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.tonybenoy.smbdrop.App
+import com.tonybenoy.smbdrop.data.Lock
 import com.tonybenoy.smbdrop.data.TState
 import com.tonybenoy.smbdrop.data.TransferBatch
 import com.tonybenoy.smbdrop.data.TransferItem
 import com.tonybenoy.smbdrop.routing.FileInfo
 import com.tonybenoy.smbdrop.routing.Names
 import com.tonybenoy.smbdrop.routing.Route
+
+/** How to encrypt an upload. [secret] is Keystore-encrypted; an empty [format] means not at all. */
+data class Locking(val format: String, val secret: String) {
+    companion object { val NONE = Locking("", "") }
+}
 
 data class SourceFile(val uri: Uri, val name: String, val size: Long, val mime: String?, val modified: Long)
 
@@ -63,14 +69,18 @@ object Enqueue {
     suspend fun upload(
         c: Context, files: List<SourceFile>, destinationId: Long, dir: String, label: String, origin: String,
         conflict: String = "KEEP_BOTH", mobileOk: Boolean = false, paused: Boolean = false,
+        locking: Locking? = null,   // null = whatever the server is set to
     ): Int {
         val app = c.applicationContext as App
         val dao = app.db.transfers()
+        val lock = locking ?: app.db.destinations().get(destinationId)?.let { Locking(it.encFormat, it.encSecret) } ?: Locking.NONE
+        val suffix = if (lock.format.isEmpty()) "" else Lock.suffix(lock.format)
         val batch = dao.insertBatch(TransferBatch(origin = origin, label = label))
         val items = files.map {
             TransferItem(
                 sourceUri = it.uri.toString(), destinationId = destinationId,
-                targetPath = listOf(dir.trim('/'), it.name).filter { s -> s.isNotEmpty() }.joinToString("/"),
+                targetPath = listOf(dir.trim('/'), it.name + suffix).filter { s -> s.isNotEmpty() }.joinToString("/"),
+                encFormat = lock.format, secret = lock.secret,
                 name = it.name, size = it.size, batchId = batch, conflict = conflict, mobileOk = mobileOk,
                 state = if (paused) TState.PAUSED else TState.QUEUED, mime = it.mime,
                 sourceKey = "uri:${it.uri}", sourceModified = it.modified, origin = origin,
@@ -100,11 +110,11 @@ object Enqueue {
         return items.size
     }
 
-    suspend fun download(c: Context, destinationId: Long, remotePath: String, name: String, size: Long): Long {
+    suspend fun download(c: Context, destinationId: Long, remotePath: String, name: String, size: Long, locking: Locking = Locking.NONE): Long {
         val app = c.applicationContext as App
         val id = app.db.transfers().insert(
             TransferItem(direction = "down", sourceUri = remotePath, destinationId = destinationId, targetPath = name,
-                name = name, size = size, origin = "browse", mobileOk = false)
+                name = name, size = size, origin = "browse", mobileOk = false, encFormat = locking.format, secret = locking.secret)
         )
         Scheduler.kick(app)
         return id

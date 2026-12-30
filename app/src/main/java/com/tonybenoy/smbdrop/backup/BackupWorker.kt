@@ -108,9 +108,14 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
             val route = if (src.destinationId != 0L)
                 Route(src.destinationId, Templates.render(src.pathTemplate, info, relPath = c.relDir))
             else Router.resolve(rules, info, settings.defaultDestination, false) ?: continue
+            // The source's own password wins, otherwise the server's setting. Without a saved password the item fails; it is never sent in the clear.
+            val dest = app.db.destinations().get(route.destinationId)
+            val format = src.encFormat.ifEmpty { dest?.encFormat ?: "" }
+            val secret = if (src.encFormat.isNotEmpty()) src.encSecret else dest?.encSecret ?: ""
             items += TransferItem(
                 sourceUri = c.uri.toString(), destinationId = route.destinationId,
-                targetPath = listOf(route.dir, info.name).filter { it.isNotEmpty() }.joinToString("/"), name = info.name,
+                targetPath = listOf(route.dir, info.name).filter { it.isNotEmpty() }.joinToString("/") + if (format.isEmpty()) "" else Lock.suffix(format), name = info.name,
+                encFormat = format, secret = if (format.isEmpty()) "" else secret,
                 size = c.size, batchId = 0, conflict = "KEEP_BOTH", needsCharging = src.chargingOnly,
                 mobileOk = !src.wifiOnly, sourceKey = c.key, sourceModified = c.modified, mime = c.mime, origin = "backup",
             )

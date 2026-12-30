@@ -27,7 +27,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tonybenoy.smbdrop.data.BadFile
+import com.tonybenoy.smbdrop.data.BadPassword
+import com.tonybenoy.smbdrop.data.Crypto
 import com.tonybenoy.smbdrop.data.Destination
+import com.tonybenoy.smbdrop.data.Lock
+import com.tonybenoy.smbdrop.transfer.Locking
 import com.tonybenoy.smbdrop.provider.Thumbs
 import com.tonybenoy.smbdrop.routing.Names
 import com.tonybenoy.smbdrop.smb.RemoteEntry
@@ -87,6 +92,25 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var copyStep by remember { mutableStateOf<String?>(null) }   // null | "dest" | "folder"
     var copyDest by remember { mutableStateOf<Destination?>(null) }
     val snack = remember { SnackbarHostState() }
+    val unlocker = rememberUnlocker()
+    var pickLock by remember { mutableStateOf<Locking?>(null) }     // chosen with "Upload with password"
+
+    /** The start of a file on the server, enough to recognise its encryption and test a password. */
+    suspend fun headOf(x: Destination, p: String): ByteArray = withContext(Dispatchers.IO) {
+        vm.app.pool.use(x) { c -> c.openRead(p).use { f ->
+            val b = ByteArray(Lock.HEADER_MAX); var got = 0
+            while (got < b.size) { val n = f.read(b, got.toLong(), got, b.size - got); if (n <= 0) break; got += n }
+            b.copyOf(got)
+        } }
+    }
+
+    fun uploadWithPassword() {
+        val x = dest ?: return
+        scope.launch {
+            val secret = unlocker.newPassword() ?: return@launch
+            pickLock = Locking(x.encFormat.ifEmpty { Lock.ZIP }, secret)
+        }
+    }
 
     LaunchedEffect(dest?.id, path, reload) {
         val d = dest ?: return@LaunchedEffect
@@ -114,8 +138,11 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         val d = dest ?: return@rememberLauncherForActivityResult
+        val locking = pickLock; pickLock = null
         if (uris.isNotEmpty()) scope.launch {
-            Enqueue.upload(ctx, uris.map { Enqueue.describe(ctx, it) }, d.id, path, trf("Upload to %1\$s", d.nickname), "browse")
+            // An encrypted server without a saved password: ask now rather than queue files that can't be sent.
+            val use = locking ?: if (d.encFormat.isNotEmpty() && d.encSecret.isEmpty()) Locking(d.encFormat, unlocker.newPassword() ?: return@launch) else null
+            Enqueue.upload(ctx, uris.map { Enqueue.describe(ctx, it) }, d.id, path, trf("Upload to %1\$s", d.nickname), "browse", locking = use)
         }
     }
 
@@ -217,8 +244,20 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 } }
                 out
             }
-            files.forEach { (label, e) -> Enqueue.download(ctx, d.id, e.path, label, e.size) }
-            snack.showSnackbar(if (files.isEmpty()) tr("Nothing to download") else trf("Downloading %1\$d file(s)", files.size))
+            var queued = 0
+            for ((label, e) in files) {
+                var name = label; var locking = Locking.NONE
+                if (Lock.formatOfName(e.name) != null) {
+                    val head = runCatching { headOf(d, e.path) }.getOrNull()
+                    val format = head?.let { Lock.detect(it) }
+                    if (head != null && format != null) {
+                        val secret = unlocker.passwordFor(format, head) ?: break     // cancelled
+                        name = Lock.plainName(label); locking = Locking(format, secret)
+                    }
+                }
+                Enqueue.download(ctx, d.id, e.path, name, e.size, locking); queued++
+            }
+            snack.showSnackbar(if (queued == 0) tr("Nothing to download") else trf("Downloading %1\$d file(s)", queued))
         }
     }
     fun doMove(folder: String) {
@@ -262,6 +301,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                             HorizontalDivider()
                             DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
                             DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })
+                            DropdownMenuItem({ Text(tr("Upload with password…")) }, { menu = false; uploadWithPassword() })
                         }
                     }
                 }
@@ -283,17 +323,33 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             fun click(e: RemoteEntry) {
                 if (selected.isNotEmpty()) { selected = if (e.path in selected) selected - e.path else selected + e.path; return }
                 if (e.isDir) { path = e.path; query = ""; searching = false } else {
-                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(Names.ext(e.name)) ?: "*/*"
                     scope.launch {
+                        val head = if (Lock.formatOfName(e.name) != null) runCatching { headOf(d, e.path) }.getOrNull() else null
+                        val format = head?.let { Lock.detect(it) }
+                        val shownName = if (format != null) Lock.plainName(e.name) else e.name
+                        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(Names.ext(shownName)) ?: "*/*"
                         // Many viewers (e.g. gallery apps) can't open a document-provider URI and silently show their home screen.
                         // Small files are cached and shared through a plain FileProvider URI; big ones stream through the provider.
                         val uri = try {
-                            if (e.size in 0..(100L shl 20)) withContext(Dispatchers.IO) {
+                            if (format != null) {
+                            if (e.size > 100L shl 20) { snack.showSnackbar(tr("Too large to open here. Download it instead.")); return@launch }
+                            // Ask every time, also for a cached copy: the plain file must not open without the password.
+                            val secret = unlocker.passwordFor(format, head!!) ?: return@launch
+                            withContext(Dispatchers.IO) {
+                                val dir = java.io.File(ctx.cacheDir, "open/${d.id}/decrypted").apply { deleteRecursively(); mkdirs() }   // one plain copy at a time
+                                val f = java.io.File(dir, shownName)
+                                vm.app.pool.use(d) { c -> c.openRead(e.path).use { r -> Lock.decrypting(format, r.inputStream, Crypto.decrypt(secret)).use { i -> f.outputStream().use { o -> i.copyTo(o) } } } }
+                                androidx.core.content.FileProvider.getUriForFile(ctx, "com.tonybenoy.smbdrop.files", f)
+                            }
+                        } else if (e.size in 0..(100L shl 20)) withContext(Dispatchers.IO) {
                                 val f = java.io.File(ctx.cacheDir, "open/${d.id}/${e.name}").also { it.parentFile?.mkdirs() }
                                 if (!f.exists() || f.length() != e.size) vm.app.pool.use(d) { c -> c.openRead(e.path).use { r -> f.outputStream().use { o -> val buf = ByteArray(1 shl 20); var pos = 0L; while (pos < e.size) { val n = r.read(buf, pos, 0, minOf(buf.size.toLong(), e.size - pos).toInt()); if (n <= 0) break; o.write(buf, 0, n); pos += n } } } }
                                 androidx.core.content.FileProvider.getUriForFile(ctx, "com.tonybenoy.smbdrop.files", f)
                             } else docUri(d, e.path)
-                        } catch (ex: Exception) { snack.showSnackbar(tr(ex.toSmbError().userMessage)); return@launch }
+                        } catch (ex: Exception) {
+                        if (format != null) java.io.File(ctx.cacheDir, "open/${d.id}/decrypted").deleteRecursively()
+                        snack.showSnackbar(tr(if (ex is BadPassword || ex is BadFile) ex.message!! else ex.toSmbError().userMessage)); return@launch
+                    }
                         // Plain VIEW: the user's default app wins; Android shows its own picker only when none is set.
                         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         view.clipData = android.content.ClipData.newRawUri("", uri)
@@ -357,6 +413,10 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             }
         }
     }
+
+    unlocker.Dialog()
+    // Open the file picker once the password dialog is done.
+    LaunchedEffect(pickLock) { if (pickLock != null) picker.launch("*/*") }
 
     if (movePick) FolderPickerSheet(d, path, { folder -> movePick = false; doMove(folder) }, { movePick = false })
     if (copyStep == "dest") GlassSheet({ copyStep = null }) {
