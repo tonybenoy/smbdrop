@@ -33,6 +33,7 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
 - **Automatic backup** — camera, screenshots or any folder; Wi-Fi only, charging only, chosen networks, minimum battery, and a custom time window on chosen days. Never uploads the same file twice, and can free up phone space once files are verified on the server.
 - **Browse, copy, keep offline** — list or grid with photo, video and PDF thumbnails, search, sort, rename / move / delete (with undo), server-to-server copy, and folders available offline.
 - **Optional password encryption** — AES-256 ZIP (opens with 7-Zip, WinRAR, Keka) or [age](https://age-encryption.org), per server, per upload or per backup folder. Saved passwords unlock with fingerprint or PIN. File names stay visible, a forgotten password can't be recovered, and server-to-server copies are not encrypted.
+- **Duplicate manager** — find repeated files in a server folder and its subfolders, as a list or grid. A quick sampled scan lists likely duplicates; they are compared in full before anything is removed, one copy always stays, and removal can be undone.
 - **System file picker** — your server appears in Android's own picker, so Gmail, Docs and other apps can open and save files on it.
 - **Private by design** — passwords are encrypted with the Android Keystore, optional biometric lock, SMB 2/3 only, no analytics, no network traffic except to the server you configure.
 - **Clean Material 3 design** with Material You colours and dark mode.
@@ -45,7 +46,7 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
 4. Optional: **Backup → Add source** for your camera, then set Wi-Fi / charging / time-window rules in Settings.
 
 ## Encrypted uploads
-Turn it on in a server's settings (**Encrypt uploads**), for one upload on the share card (**Encrypt with password**), from Browse (**⋮ → Upload with password…**) or for one backup folder (**Own encryption password**).
+Turn it on in a server's settings (**Encrypt uploads**), for one upload on the share card (**Encrypt with password**), from Browse (**Upload → Upload with password…**) or for one backup folder (**Own encryption password**).
 
 | Format | On your computer | Good to know |
 | --- | --- | --- |
@@ -55,6 +56,9 @@ Turn it on in a server's settings (**Encrypt uploads**), for one upload on the s
 In the app, **Download** and **Open** (up to 100 MB) decrypt. Saved passwords are tried after your fingerprint or PIN; uploads and backups use them without asking. A password you don't save is kept, encrypted, only until the upload has finished.
 
 Not covered: file and folder names stay readable, server-to-server copies are not encrypted, thumbnails, offline copies and the system file picker show the encrypted file, and **a forgotten password cannot be recovered**.
+
+## Removing duplicates
+In **Browse**, open a folder and choose **⋮ → Find duplicates**. The scan compares three small samples of each large file, so the list shows *likely* duplicates. **Remove** reads the chosen files and the copy being kept in full first, which takes a while for large videos, and keeps anything that doesn't match exactly. Removed files go to a hidden trash folder on the server, which the app empties after 24 hours. Up to 20,000 files are checked per run; encrypted copies of the same file never match.
 
 ## Install
 | Source | Status |
@@ -98,7 +102,7 @@ Releases are automated (`.github/workflows/release.yml`). To publish a new versi
 The workflow then runs the tests, builds and signs the APK, checks that they match the version, publishes a GitHub release with checksums and creates the `v<versionName>` tag. F-Droid watches those tags and builds its own copy automatically. **Actions → release → Run workflow** (dry run on) rehearses everything with a throwaway key and publishes nothing. The Play Store bundle (AAB) is signed with a separate upload key and built locally — see [`store/release-checklist.md`](store/release-checklist.md).
 
 ## Status and limitations
-SMB Drop is a young project developed and tested on a single physical device against Samba. Lightly tested or untested so far: video thumbnails, server-to-server copy, undo delete, encrypted uploads (new in 1.1.0), other Android versions and other NAS brands. Spanish, French and Hindi were written without a native review. Bug reports from real setups are very welcome — please include the app version, Android version and server type.
+SMB Drop is a young project developed and tested on a single physical device against Samba. Lightly tested or untested so far: video thumbnails, server-to-server copy, undo delete, encrypted uploads, the duplicate manager (both new), other Android versions and other NAS brands. Spanish, French and Hindi were written without a native review. Bug reports from real setups are very welcome — please include the app version, Android version and server type.
 
 ## Contributing
 Issues and pull requests are welcome.

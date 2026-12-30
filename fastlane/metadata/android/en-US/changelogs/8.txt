@@ -1,0 +1,1 @@
+New: duplicate manager. In Browse, open a folder and choose Find duplicates to see repeated files in it and its subfolders, as a list or grid. A quick scan finds likely duplicates; files are compared in full before anything is removed, one copy is always kept, and you can undo. The Upload button now offers upload with a password.

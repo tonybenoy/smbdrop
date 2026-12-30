@@ -139,6 +139,8 @@ class SmbConn(val dest: Destination) : AutoCloseable {
     fun fileExists(path: String): Boolean = try { disk().fileExists(full(path)) } catch (e: Exception) { throw e.toSmbError() }
     fun size(path: String): Long = try { disk().getFileInformation(full(path)).standardInformation.endOfFile } catch (e: Exception) { throw e.toSmbError() }
 
+    fun fileId(path: String): Long = try { disk().getFileInformation(full(path)).internalInformation.indexNumber } catch (e: Exception) { throw e.toSmbError() }
+
     fun mkdirs(path: String) {
         try {
             val d = disk()

@@ -88,6 +88,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(openCount) { if (openCount < lastOpen) reload++; lastOpen = openCount }   // a transfer finished: show the new file
     var offlineOpen by remember { mutableStateOf(false) }
+    var duplicates by remember { mutableStateOf(false) }
     val offlineItems by vm.app.db.offline().all().collectAsState(emptyList())
     var copyStep by remember { mutableStateOf<String?>(null) }   // null | "dest" | "folder"
     var copyDest by remember { mutableStateOf<Destination?>(null) }
@@ -217,6 +218,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         return
     }
     val d = dest!!
+    if (duplicates) { DuplicatesScreen(vm, d, path, grid) { duplicates = false; reload++ }; return }
     val shown = entries.filter { query.isBlank() || it.name.contains(query, true) }
         .sortedWith(compareByDescending<RemoteEntry> { it.isDir }.thenComparator { a, b ->
             when (sort) { "date" -> b.modified.compareTo(a.modified); "size" -> b.size.compareTo(a.size); else -> a.name.compareTo(b.name, true) }
@@ -302,6 +304,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                             DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
                             DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })
                             DropdownMenuItem({ Text(tr("Upload with password…")) }, { menu = false; uploadWithPassword() })
+                            DropdownMenuItem({ Text(tr("Find duplicates")) }, { menu = false; duplicates = true })
                         }
                     }
                 }
@@ -382,8 +385,13 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp))
-        if (selected.isEmpty()) ExtendedFloatingActionButton({ picker.launch("*/*") }, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) {
-            Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(tr("Upload"))
+        if (selected.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) {
+            var uploadMenu by remember { mutableStateOf(false) }
+            ExtendedFloatingActionButton({ uploadMenu = true }) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(tr("Upload")) }
+            DropdownMenu(uploadMenu, { uploadMenu = false }) {
+                DropdownMenuItem({ Text(if (d.encFormat.isEmpty()) tr("Upload files") else tr("Upload files (encrypted)")) }, { uploadMenu = false; picker.launch("*/*") })
+                DropdownMenuItem({ Text(tr("Upload with password…")) }, { uploadMenu = false; uploadWithPassword() })
+            }
         } else Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = 12.dp).fillMaxWidth(), shape = Shapes28, color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp, shadowElevation = 6.dp) {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ startDownload() }) { Text(tr("Download")) }
@@ -484,7 +492,7 @@ private val RoundedCornerShapeSmall = androidx.compose.foundation.shape.RoundedC
 private val thumbMem = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(80) {}
 
 @Composable
-private fun FileThumb(vm: AppVm, d: Destination, e: RemoteEntry, px: Int) {
+internal fun FileThumb(vm: AppVm, d: Destination, e: RemoteEntry, px: Int) {
     val ctx = LocalContext.current
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
     if (e.isDir) { Icon(Icons.Filled.Folder, null, Modifier.size((px * 0.7f).dp), tint = MaterialTheme.colorScheme.primary); return }

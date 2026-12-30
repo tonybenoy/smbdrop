@@ -17,8 +17,8 @@ android {
         applicationId = "com.tonybenoy.smbdrop"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.1.0"
+        versionCode = 8
+        versionName = "1.2.0"
         resourceConfigurations += listOf("en", "es", "de", "fr", "hi")
     }
     signingConfigs {
