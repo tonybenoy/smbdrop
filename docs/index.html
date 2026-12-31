@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SMB Drop – send, back up and open files on your NAS from Android</title>
+<meta name="description" content="Send, back up and open files on your NAS or PC share from any Android app. No cloud, no accounts, no ads, no tracking.">
+<link rel="icon" href="img/icon.png">
+<style>
+  :root { --bg:#150f0d; --card:#221715; --text:#fbdfd9; --muted:#c2a9a3; --accent:#fab7a4; --on-accent:#5f3328; --line:#3a2926; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#fff8f6; --card:#fdeae5; --text:#2a1a16; --muted:#6d544e; --accent:#8f4a38; --on-accent:#fff; --line:#efd6cf; }
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font:17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 20px; }
+  a { color:var(--accent); }
+  h1 { font-size:clamp(2.1rem, 6vw, 3.4rem); line-height:1.15; letter-spacing:-.02em; }
+  h2 { font-size:1.7rem; margin-bottom:24px; }
+  h3 { font-size:1.08rem; margin-bottom:6px; }
+  section { padding:56px 0; border-top:1px solid var(--line); }
+  .hero { display:grid; grid-template-columns:1.3fr 1fr; gap:48px; align-items:center; padding:64px 0; }
+  .brand { display:flex; align-items:center; gap:12px; margin-bottom:24px; font-weight:600; }
+  .brand img { width:44px; height:44px; border-radius:12px; }
+  .lead { color:var(--muted); font-size:1.15rem; margin:18px 0 28px; }
+  .buttons { display:flex; flex-wrap:wrap; gap:12px; }
+  .btn { display:inline-block; padding:12px 24px; border-radius:99px; text-decoration:none; font-weight:600; background:var(--accent); color:var(--on-accent); }
+  .btn.alt { background:var(--card); color:var(--text); }
+  .small { color:var(--muted); font-size:.9rem; margin-top:16px; }
+  .phone { width:100%; max-width:300px; height:auto; display:block; margin:0 auto; border-radius:28px; border:1px solid var(--line); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:16px; }
+  .card { background:var(--card); border-radius:20px; padding:22px; }
+  .card p { color:var(--muted); font-size:.97rem; }
+  .shots { display:flex; gap:20px; overflow-x:auto; padding-bottom:16px; scroll-snap-type:x mandatory; }
+  figure { flex:0 0 240px; scroll-snap-align:start; }
+  figcaption { color:var(--muted); font-size:.9rem; margin-top:10px; text-align:center; }
+  ol { padding-left:22px; }
+  li { margin-bottom:10px; }
+  footer { border-top:1px solid var(--line); padding:32px 0 48px; color:var(--muted); font-size:.92rem; }
+  footer a { margin-right:18px; }
+  @media (max-width:720px) { .hero { grid-template-columns:1fr; padding:40px 0; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <div class="brand"><img src="img/icon.png" alt="" width="44" height="44"> SMB Drop</div>
+      <h1>Your NAS, part of your phone.</h1>
+      <p class="lead">Send, back up and open files on a NAS or PC share from any Android app. No cloud, no accounts, no ads, no tracking: your files go only to your own server.</p>
+      <div class="buttons">
+        <a class="btn" href="https://github.com/tonybenoy/smbdrop/releases/latest">Download APK</a>
+        <a class="btn alt" href="https://github.com/tonybenoy/smbdrop">Source on GitHub</a>
+      </div>
+      <p class="small">Free and open source (Apache-2.0) · Android 8.0+ · SMB 2 and 3</p>
+    </div>
+    <img class="phone" src="img/share.webp" width="540" height="1080" alt="Share card showing the destination folder, bookmarks and Send button">
+  </header>
+
+  <section>
+    <h2>What it does</h2>
+    <div class="grid">
+      <div class="card"><h3>Share from any app</h3><p>One photo, 200 photos or a 4 GB video. Shared text and links become notes. You are warned before sending a file twice.</p></div>
+      <div class="card"><h3>A queue you can see</h3><p>Pause and resume each file. Uploads continue where they stopped after Wi-Fi drops or a restart.</p></div>
+      <div class="card"><h3>Automatic backup</h3><p>Camera, screenshots or any folder, on your terms: Wi-Fi only, while charging, or in a time window.</p></div>
+      <div class="card"><h3>Browse and keep offline</h3><p>Thumbnails, search and sorting. Rename, move, copy between servers and keep folders on the phone.</p></div>
+      <div class="card"><h3>Recently deleted</h3><p>Undo a delete, or restore it within 30 days. You can turn this off for each server.</p></div>
+      <div class="card"><h3>Find duplicates</h3><p>Files are compared in full before anything is removed, and one copy always stays.</p></div>
+      <div class="card"><h3>Password encryption</h3><p>Optionally lock uploads as AES-256 ZIP or <a href="https://age-encryption.org">age</a> before they leave the phone. File names stay visible.</p></div>
+      <div class="card"><h3>Wake-on-LAN</h3><p>Add your server's MAC address and the app can wake it when it is asleep.</p></div>
+      <div class="card"><h3>Private by design</h3><p>Saved passwords are encrypted with the Android Keystore. Optional fingerprint lock. No analytics.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Screenshots</h2>
+    <div class="shots">
+      <figure><img class="phone" src="img/browse.webp" width="540" height="1080" loading="lazy" alt="Photo thumbnails in a grid"><figcaption>Browse</figcaption></figure>
+      <figure><img class="phone" src="img/deleted.webp" width="540" height="1080" loading="lazy" alt="Two deleted photos with Restore buttons"><figcaption>Recently deleted</figcaption></figure>
+      <figure><img class="phone" src="img/backup.webp" width="540" height="1080" loading="lazy" alt="Camera backup source"><figcaption>Backup</figcaption></figure>
+      <figure><img class="phone" src="img/settings.webp" width="540" height="1080" loading="lazy" alt="Server list and routing rules"><figcaption>Routing rules</figcaption></figure>
+      <figure><img class="phone" src="img/tutorial.webp" width="540" height="1080" loading="lazy" alt="Built-in tutorial"><figcaption>Built-in tutorial</figcaption></figure>
+    </div>
+    <p class="small">Taken against a temporary demo server with made-up files.</p>
+  </section>
+
+  <section>
+    <h2>Get started</h2>
+    <ol>
+      <li>Install the APK. The app scans your network, or you can type the server's address.</li>
+      <li>Sign in, pick a share and tap <b>Test &amp; save</b>.</li>
+      <li>In any app, tap <b>Share → SMB Drop</b>.</li>
+    </ol>
+    <p class="small">Works with Synology, TrueNAS, Windows and Linux/Samba shares over SMB 2 or 3; SMB1 is not supported. It is a young project, tested mainly against Samba on one phone, so reports from other setups are welcome. Available in English, Español, Deutsch, Français and हिन्दी.</p>
+  </section>
+
+  <footer>
+    <a href="privacy.html">Privacy policy</a>
+    <a href="https://github.com/tonybenoy/smbdrop/issues">Report a problem</a>
+    <a href="https://github.com/tonybenoy/smbdrop/releases">Releases</a>
+    <p>Package name: com.tonybenoy.smbdrop</p>
+  </footer>
+</div>
+</body>
+</html>

@@ -23,6 +23,9 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7_settings.png" width="200"><br><sub><b>Settings</b> — routing rules</sub></td>
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8_tutorial.png" width="200"><br><sub><b>Tutorial</b> — built-in walkthrough</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/9_recently_deleted.png" width="200"><br><sub><b>Recently deleted</b> — restore for 30 days</sub></td>
+  </tr>
 </table>
 <sub>Screenshots were taken against a throwaway demo server with made-up files; the system status bar is cropped out.</sub>
 
@@ -63,7 +66,7 @@ Not covered: file and folder names stay readable, server-to-server copies are no
 In **Browse**, open a folder and choose **⋮ → Find duplicates**. The scan compares three small samples of each large file, so the list shows *likely* duplicates. **Remove** reads the chosen files and the copy being kept in full first, which takes a while for large videos, and keeps anything that doesn't match exactly. Removed files go to **Recently deleted** and can be restored to their folders. Up to 20,000 files are checked per run; encrypted copies of the same file never match.
 
 ## Recently deleted
-Deleting in **Browse** moves files to a hidden `.smbdrop-trash` folder on the server. Open a folder and choose **⋮ → Recently deleted** to restore them or remove them for good. They are removed automatically after 30 days, the next time the app browses that server. They use space on the server until then. To delete permanently instead, turn off **Keep deleted files** in that server's settings; you still get a few seconds to undo, and items already there stay until you remove them or they expire. Deleting through Android's system file picker is still permanent.
+Deleting in **Browse** moves files to a hidden `.smbdrop-trash` folder on the server, and **Undo** stays on screen for a few seconds, even if you switch screens. Open a folder and choose **⋮ → Recently deleted** to restore them or remove them for good. They are removed automatically after 30 days, the next time the app browses that server. They use space on the server until then. To delete permanently instead, turn off **Keep deleted files** in that server's settings; you still get a few seconds to undo, and items already there stay until you remove them or they expire. A server or NAS with its own recycle bin may keep a copy of anything the app removes. Deleting through Android's system file picker skips **Recently deleted**.
 
 ## Install
 | Source | Status |
@@ -86,11 +89,11 @@ Single `app` module; packages mirror the design in [`docs/PLAN.md`](docs/PLAN.md
 
 | Package | Responsibility |
 | --- | --- |
-| `smb` | smbj wrapper, connection pool, errors mapped to user-facing categories |
+| `smb` | smbj wrapper, connection pool, errors mapped to user-facing categories, recently deleted, sorting, duplicate detection |
 | `transfer` | queue, `TransferWorker` (upload / download / server-to-server copy, resume, retries), conditions, offline sync |
 | `routing` | rule evaluation, path templates, file-name sanitising |
 | `backup` | source scanning, de-duplication |
-| `discovery` | mDNS + port-445 sweep, reachability |
+| `discovery` | mDNS + port-445 sweep, reachability, Wake-on-LAN |
 | `provider` | `DocumentsProvider` for the system file picker, thumbnail cache |
 | `share` | share-sheet activity |
 | `data` | Room database, DataStore settings, Keystore wrapper, age and AES ZIP encryption |
@@ -107,12 +110,12 @@ Releases are automated (`.github/workflows/release.yml`). To publish a new versi
 The workflow then runs the tests, builds and signs the APK, checks that they match the version, publishes a GitHub release with checksums and creates the `v<versionName>` tag. F-Droid watches those tags and builds its own copy automatically. **Actions → release → Run workflow** (dry run on) rehearses everything with a throwaway key and publishes nothing. The Play Store bundle (AAB) is signed with a separate upload key and built locally — see [`store/release-checklist.md`](store/release-checklist.md).
 
 ## Status and limitations
-SMB Drop is a young project developed and tested on a single physical device against Samba. Lightly tested or untested so far: video thumbnails, server-to-server copy, undo delete, encrypted uploads, the duplicate manager (both new), other Android versions and other NAS brands. Spanish, French and Hindi were written without a native review. Bug reports from real setups are very welcome — please include the app version, Android version and server type.
+SMB Drop is a young project developed and tested on a single physical device against Samba. Lightly tested or untested so far: video thumbnails, server-to-server copy, encrypted uploads, the duplicate manager, Wake-on-LAN, other Android versions and other NAS brands. Spanish, French and Hindi were written without a native review. Bug reports from real setups are very welcome — please include the app version, Android version and server type.
 
 ## Contributing
 Issues and pull requests are welcome.
 - **Translations:** strings are looked up by their English text. Add or fix a language in `app/src/main/assets/i18n/<code>.json` (keys are the English strings; keep `%1$s`-style placeholders), then register the code in `I18n.languages` and `res/xml/locales_config.xml`.
-- **Tests:** `./gradlew :app:testDebugUnitTest` (routing, templates, name handling and encryption are unit-tested).
+- **Tests:** `./gradlew :app:testDebugUnitTest` (routing, templates, name handling, encryption, sorting and recently deleted are unit-tested).
 - **Screenshots:** `tools/capture-screenshot.sh` crops the status bar so nothing personal leaks. Only photograph a build connected to demo data, never your real server.
 
 ## Privacy
