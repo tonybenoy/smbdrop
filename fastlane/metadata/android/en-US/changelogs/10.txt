@@ -1,0 +1,2 @@
+• Undo after deleting now stays on screen when you switch screens
+• Leaving the folder during a delete no longer skips removal on servers that do not keep deleted files
