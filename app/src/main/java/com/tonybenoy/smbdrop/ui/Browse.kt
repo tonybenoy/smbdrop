@@ -36,9 +36,15 @@ import com.tonybenoy.smbdrop.transfer.Locking
 import com.tonybenoy.smbdrop.provider.Thumbs
 import com.tonybenoy.smbdrop.routing.Names
 import com.tonybenoy.smbdrop.smb.RemoteEntry
+import com.tonybenoy.smbdrop.smb.SortBy
+import com.tonybenoy.smbdrop.smb.Sorting
+import com.tonybenoy.smbdrop.smb.Trash
+import com.tonybenoy.smbdrop.smb.trashStore
+import com.tonybenoy.smbdrop.discovery.WakeOnLan
 import com.tonybenoy.smbdrop.smb.toSmbError
 import com.tonybenoy.smbdrop.transfer.Enqueue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -63,7 +69,9 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var grid by remember { mutableStateOf(false) }
-    var sort by remember { mutableStateOf("name") }
+    val sortPrefs = remember { ctx.getSharedPreferences("browse", android.content.Context.MODE_PRIVATE) }
+    var sort by remember { mutableStateOf(SortBy.entries.firstOrNull { it.name == sortPrefs.getString("sort", null) } ?: SortBy.NAME) }
+    var descending by remember { mutableStateOf(sortPrefs.getBoolean("descending", sort.startsDescending)) }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var globalQuery by remember { mutableStateOf("") }
@@ -89,6 +97,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     LaunchedEffect(openCount) { if (openCount < lastOpen) reload++; lastOpen = openCount }   // a transfer finished: show the new file
     var offlineOpen by remember { mutableStateOf(false) }
     var duplicates by remember { mutableStateOf(false) }
+    var deletedOpen by remember { mutableStateOf(false) }
+    var waking by remember { mutableStateOf(false) }
     val offlineItems by vm.app.db.offline().all().collectAsState(emptyList())
     var copyStep by remember { mutableStateOf<String?>(null) }   // null | "dest" | "folder"
     var copyDest by remember { mutableStateOf<Destination?>(null) }
@@ -124,12 +134,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     LaunchedEffect(dest?.id) {
         val d = dest ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
-            runCatching {
-                vm.app.pool.use(d) { c ->
-                    if (c.exists(com.tonybenoy.smbdrop.smb.TRASH)) c.list(com.tonybenoy.smbdrop.smb.TRASH).filter { System.currentTimeMillis() - (it.name.toLongOrNull() ?: 0L) > 24 * 3600_000L }
-                        .forEach { c.delete(it.path, true) }
-                }
-            }
+            runCatching { Trash.purgeExpired(vm.app.pool.trashStore(d)) }
         }
     }
     BackHandler(dest != null) {
@@ -219,10 +224,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     }
     val d = dest!!
     if (duplicates) { DuplicatesScreen(vm, d, path, grid) { duplicates = false; reload++ }; return }
-    val shown = entries.filter { query.isBlank() || it.name.contains(query, true) }
-        .sortedWith(compareByDescending<RemoteEntry> { it.isDir }.thenComparator { a, b ->
-            when (sort) { "date" -> b.modified.compareTo(a.modified); "size" -> b.size.compareTo(a.size); else -> a.name.compareTo(b.name, true) }
-        })
+    if (deletedOpen) { RecentlyDeletedScreen(vm, d) { deletedOpen = false; reload++ }; return }
+    val shown = Sorting.sort(entries.filter { query.isBlank() || it.name.contains(query, true) }, sort, descending)
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
 
     suspend fun offerUndo(msg: String, moved: List<Triple<String, String, Boolean>>) {
@@ -230,6 +233,23 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         if (r == SnackbarResult.ActionPerformed) {
             withContext(Dispatchers.IO) { runCatching { vm.app.pool.use(d) { c -> moved.reversed().forEach { (from, to, dir) -> c.rename(to, from, dir) } } } }
             reload++
+        }
+    }
+    /** Offers Undo. If this server doesn't keep deleted files, they are removed once that offer ends. */
+    suspend fun offerRestore(r: Trash.Moved) {
+        var undone = false
+        try {
+            if (r.failed > 0) snack.showSnackbar(trf("%1\$d file(s) couldn't be removed", r.failed))
+            if (r.items.isEmpty()) return
+            val msg = if (r.items.size == 1) trf("Deleted %1\$s", r.items[0].name) else trf("Deleted %1\$d items", r.items.size)
+            undone = withTimeoutOrNull(6000) { snack.showSnackbar(msg, tr("Undo"), duration = SnackbarDuration.Indefinite) } == SnackbarResult.ActionPerformed
+            if (!undone) return
+            val lost = withContext(Dispatchers.IO) { val s = vm.app.pool.trashStore(d); r.items.count { runCatching { Trash.restore(s, it) }.isFailure } }
+            reload++
+            if (lost > 0) snack.showSnackbar(trf("%1\$d item(s) couldn't be restored. Look in Recently deleted.", lost))
+        } finally {
+            // Also runs if the screen is left while Undo is showing.
+            if (!undone && !d.keepDeleted) vm.app.removeForGood(d, r.items)
         }
     }
     fun startDownload() {
@@ -299,12 +319,17 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                         DropdownMenu(menu, { menu = false }) {
-                            listOf("name", "date", "size").forEach { k -> DropdownMenuItem({ Text((if (sort == k) "✓  " else "     ") + tr(k.replaceFirstChar { it.uppercase() })) }, { sort = k; menu = false }) }
+                            // Tapping the current order again reverses it.
+                            SortBy.entries.forEach { k -> DropdownMenuItem({ Text((if (sort != k) "     " else if (descending) "↓  " else "↑  ") + tr(k.label)) }, {
+                                descending = if (sort == k) !descending else k.startsDescending; sort = k; menu = false
+                                sortPrefs.edit().putString("sort", k.name).putBoolean("descending", descending).apply()
+                            }) }
                             HorizontalDivider()
                             DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
                             DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })
                             DropdownMenuItem({ Text(tr("Upload with password…")) }, { menu = false; uploadWithPassword() })
                             DropdownMenuItem({ Text(tr("Find duplicates")) }, { menu = false; duplicates = true })
+                            DropdownMenuItem({ Text(tr("Recently deleted")) }, { menu = false; deletedOpen = true })
                         }
                     }
                 }
@@ -318,6 +343,14 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             if (openCount > 0) Text(trf("%1\$d transferring · View queue", openCount), Modifier.fillMaxWidth().clickable { openQueue() }.padding(horizontal = 20.dp, vertical = 10.dp),
                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             error?.let { Box(Modifier.padding(16.dp)) { StatusCard(tr("Couldn't open folder"), it, danger(), tr("Retry")) { reload++ } } }
+            if (error != null && d.mac.isNotEmpty()) OutlinedButton({
+                waking = true
+                scope.launch {
+                    if (withContext(Dispatchers.IO) { WakeOnLan.send(d.mac) }) { delay(20_000); reload++ }
+                    else snack.showSnackbar(tr("Couldn't send the wake signal"))
+                    waking = false
+                }
+            }, Modifier.padding(horizontal = 16.dp), enabled = !waking) { Text(if (waking) tr("Waking the server…") else tr("Wake server")) }
             if (!loading && error == null && shown.isEmpty()) {
                 if (query.isNotBlank() && entries.isNotEmpty()) EmptyState("🔎", tr("No matches"), hint = tr("Nothing here matches your search"))
                 else EmptyState("📂", tr("This folder is empty"), tr("Upload here")) { picker.launch("*/*") }
@@ -441,45 +474,25 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     dialog?.let { which ->
         AlertDialog(onDismissRequest = { dialog = null },
             title = { Text(when (which) { "mkdir" -> tr("New folder"); "rename" -> tr("Rename"); else -> trf("Delete %1\$d item(s)?", selected.size) }) },
-            text = { if (which == "delete") Text(tr("They are removed from the server. You can undo for 5 seconds.")) else OutlinedTextField(text, { text = it }, singleLine = true, label = { Text(tr("Name")) }) },
+            text = { if (which == "delete") Text(if (d.keepDeleted) trf("They move to Recently deleted and can be restored for %1\$d days.", Trash.KEEP_DAYS) else tr("They are removed from the server. You can undo for a few seconds.")) else OutlinedTextField(text, { text = it }, singleLine = true, label = { Text(tr("Name")) }) },
             confirmButton = {
                 TextButton(enabled = which == "delete" || text.isNotBlank(), onClick = {
                     val what = which; dialog = null
                     scope.launch(Dispatchers.IO) {
                         var renamed: Triple<String, String, Boolean>? = null
+                        var deleted: Trash.Moved? = null
                         try {
-                            vm.app.pool.use(d) { c ->
+                            if (what == "delete") deleted = Trash.move(vm.app.pool.trashStore(d), selected.mapNotNull { p -> entries.firstOrNull { it.path == p } })
+                            else vm.app.pool.use(d) { c ->
                                 when (what) {
                                     "mkdir" -> c.mkdirs(listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"))
                                     "rename" -> entries.firstOrNull { it.path == selected.first() }?.let { e -> val np = listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"); c.rename(e.path, np, e.isDir); renamed = Triple(e.path, np, e.isDir) }
-                                    "delete" -> {
-                                        // Soft delete: move to a hidden trash folder so the user can undo for 5 seconds.
-                                        val stamp = System.currentTimeMillis().toString()
-                                        val trash = "${com.tonybenoy.smbdrop.smb.TRASH}/$stamp"
-                                        c.mkdirs(trash)
-                                        val moved = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }.map { e ->
-                                            val tp = "$trash/${e.name}"; c.rename(e.path, tp, e.isDir); Triple(e, tp, trash)
-                                        }
-                                        scope.launch {
-                                            val r = withTimeoutOrNull(5000) {
-                                                snack.showSnackbar(moved.size.let { n -> if (n == 1) trf("Deleted %1\$s", moved[0].first.name) else trf("Deleted %1\$d items", n) }, tr("Undo"), duration = SnackbarDuration.Indefinite)
-                                            }
-                                            withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    vm.app.pool.use(d) { cc ->
-                                                        if (r == SnackbarResult.ActionPerformed) moved.forEach { (e, tp, _) -> cc.rename(tp, e.path, e.isDir) }
-                                                        cc.delete(trash, true)
-                                                    }
-                                                }
-                                            }
-                                            reload++
-                                        }
-                                    }
                                 }
                             }
                         } catch (e: Exception) { error = tr(e.toSmbError().userMessage) }
                         selected = emptySet(); reload++
                         renamed?.let { r -> launch { offerUndo(tr("Renamed"), listOf(r)) } }
+                        deleted?.let { r -> scope.launch { offerRestore(r) } }
                     }
                 }) { Text(if (which == "delete") tr("Delete") else tr("OK"), color = if (which == "delete") danger() else MaterialTheme.colorScheme.primary) }
             },

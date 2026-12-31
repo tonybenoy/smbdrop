@@ -21,6 +21,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tonybenoy.smbdrop.data.*
+import com.tonybenoy.smbdrop.discovery.WakeOnLan
 import com.tonybenoy.smbdrop.transfer.Conditions
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -262,6 +263,8 @@ fun AddServerFlow(vm: AppVm, existing: Destination? = null, onDone: (Long?) -> U
     var pass by remember { mutableStateOf("") }
     var share by remember { mutableStateOf(existing?.share ?: "") }
     var base by remember { mutableStateOf(existing?.basePath ?: "") }
+    var mac by remember { mutableStateOf(existing?.mac ?: "") }
+    var keepDeleted by remember { mutableStateOf(existing?.keepDeleted ?: true) }
     val hadKey = !existing?.encSecret.isNullOrEmpty()
     var encrypt by remember { mutableStateOf(!existing?.encFormat.isNullOrEmpty()) }
     var format by remember { mutableStateOf(existing?.encFormat?.ifEmpty { null } ?: com.tonybenoy.smbdrop.data.Lock.ZIP) }
@@ -323,6 +326,10 @@ fun AddServerFlow(vm: AppVm, existing: Destination? = null, onDone: (Long?) -> U
                 shares.forEach { s -> FilterChip(share == s, { share = s }, { Text(s) }, modifier = Modifier.heightIn(min = 48.dp)) }
                 OutlinedTextField(share, { share = it }, label = { Text(tr("Share name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(base, { base = it }, label = { Text(tr("Folder inside the share (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val macOk = mac.isBlank() || WakeOnLan.parse(mac) != null
+                OutlinedTextField(mac, { mac = it }, label = { Text(tr("MAC address for Wake-on-LAN (optional)")) }, singleLine = true, isError = !macOk,
+                    supportingText = { Text(tr("Lets the app wake a sleeping server on your Wi-Fi. Find it in your router or on the server.")) }, modifier = Modifier.fillMaxWidth())
+                SwitchRow(tr("Keep deleted files"), if (keepDeleted) trf("Deleted files can be restored for %1\$d days", com.tonybenoy.smbdrop.smb.Trash.KEEP_DAYS) else tr("Deleted files are removed for good"), keepDeleted) { keepDeleted = it }
                 SwitchRow(tr("Encrypt uploads"), tr("Files are locked with a password before they leave the phone"), encrypt) { encrypt = it }
                 if (encrypt) {
                     FormatChips(format) { format = it }
@@ -339,11 +346,12 @@ fun AddServerFlow(vm: AppVm, existing: Destination? = null, onDone: (Long?) -> U
                         busy = true
                         val d = Destination(existing?.id ?: 0, nick.ifBlank { host }, host, share, base.trim('/'), user, domain, guest, existing?.secret ?: "", colour,
                             encFormat = if (encrypt) format else "",
-                            encSecret = if (!encrypt || !keep) "" else if (encPass.isEmpty()) existing?.encSecret ?: "" else com.tonybenoy.smbdrop.data.Crypto.encrypt(encPass))
+                            encSecret = if (!encrypt || !keep) "" else if (encPass.isEmpty()) existing?.encSecret ?: "" else com.tonybenoy.smbdrop.data.Crypto.encrypt(encPass),
+                            mac = mac.trim(), keepDeleted = keepDeleted)
                         vm.test(d, if (pass.isNotEmpty()) pass else if (existing != null) null else "") { r ->
                             busy = false; result = r; if (r.ok) { vm.saveDestination(d, pass.ifEmpty { null }) { id -> step = "ok" } } else error = r.message
                         }
-                    }, enabled = share.isNotBlank() && encOk && !busy, shape = Pill) { Text(tr("Test & save")) }
+                    }, enabled = share.isNotBlank() && encOk && macOk && !busy, shape = Pill) { Text(tr("Test & save")) }
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     TextButton({ step = "login" }) { Text(tr("Back")) }
                 }

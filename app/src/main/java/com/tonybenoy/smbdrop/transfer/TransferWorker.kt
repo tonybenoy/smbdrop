@@ -55,22 +55,23 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
             coroutineScope {
                 repeat(s.concurrency.coerceIn(1, 4)) { launch(Dispatchers.IO) { loop() } }
             }
-            if (dao.runnableCount() == 0 || !hasRunnable()) break
+            if (dao.runnableCount() == 0 || runnable() == null) break
         }
         if (done + failed > 0 && s0.notifyDone) summary()
         return Result.success()
     }
 
-    private suspend fun hasRunnable(): Boolean {
+    /** The next item allowed to run under the current conditions. */
+    private suspend fun runnable(): TransferItem? {
         val s = app.prefs.get()
-        return dao.queued().any { Conditions.blocker(ctx, s, it.mobileOk, it.needsCharging, it.origin == "backup") == null }
+        return dao.queuedKinds()
+            .filter { Conditions.blocker(ctx, s, it.mobileOk, it.needsCharging, it.backup) == null }
+            .mapNotNull { dao.firstQueued(it.mobileOk, it.needsCharging, it.backup) }
+            .minWithOrNull(compareByDescending<TransferItem> { it.priority }.thenBy { it.id })
     }
 
     private suspend fun nextItem(): TransferItem? = claim.withLock {
-        val s = app.prefs.get()
-        val it = dao.queued().firstOrNull {
-            Conditions.blocker(ctx, s, it.mobileOk, it.needsCharging, it.origin == "backup") == null
-        } ?: return null
+        val it = runnable() ?: return null
         dao.setState(it.id, TState.ACTIVE)
         it.copy(state = TState.ACTIVE)
     }

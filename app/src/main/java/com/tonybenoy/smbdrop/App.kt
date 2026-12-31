@@ -4,8 +4,12 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import com.tonybenoy.smbdrop.data.AppDb
+import com.tonybenoy.smbdrop.data.Destination
 import com.tonybenoy.smbdrop.data.Prefs
 import com.tonybenoy.smbdrop.discovery.Discovery
+import com.tonybenoy.smbdrop.smb.Deleted
+import com.tonybenoy.smbdrop.smb.Trash
+import com.tonybenoy.smbdrop.smb.trashStore
 import com.tonybenoy.smbdrop.smb.SmbPool
 import com.tonybenoy.smbdrop.transfer.OfflineWorker
 import com.tonybenoy.smbdrop.transfer.Scheduler
@@ -19,6 +23,15 @@ class App : Application() {
     val pool = SmbPool()
     lateinit var discovery: Discovery
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Finishes a delete on a server that doesn't keep deleted files; outlives the screen that asked. */
+    fun removeForGood(d: Destination, items: List<Deleted>) {
+        if (items.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val store = pool.trashStore(d)
+            items.forEach { runCatching { Trash.deleteForever(store, it) } }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -1,6 +1,6 @@
 # SMB Drop — Privacy Policy
 
-_Last updated: 15 November 2026_
+_Last updated: 31 December 2026_
 
 SMB Drop (`com.tonybenoy.smbdrop`) is an open-source Android app by Tony Benoy that sends files from your phone to an SMB (Windows / NAS / Samba) file share that you own or are allowed to use, and lets you browse and open files on that share.
 
@@ -14,7 +14,7 @@ SMB Drop (`com.tonybenoy.smbdrop`) is an open-source Android app by Tony Benoy t
 - Copies of folders you choose to keep offline, and cached thumbnails of files on your server (capped at 200 MB). You can remove both inside the app or from Android settings → Storage.
 
 ## Where your data goes
-Files and credentials are sent only to the server address you enter, over your local network or whatever connection you configure (SMB 2/3). Nothing is sent to the developer or to any third party.
+Files and credentials are sent only to the server address you enter, over your local network or whatever connection you configure (SMB 2/3). Nothing is sent to the developer or to any third party. If you add a server's MAC address for Wake-on-LAN, the app broadcasts a wake signal containing that address on your local network.
 
 ## Permissions
 - **Network and Wi-Fi state** — connect to your server and decide when to upload.

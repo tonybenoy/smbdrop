@@ -17,7 +17,9 @@ import com.tonybenoy.smbdrop.data.Destination
 import com.tonybenoy.smbdrop.smb.Duplicates
 import com.tonybenoy.smbdrop.smb.RemoteEntry
 import com.tonybenoy.smbdrop.smb.SmbConn
-import com.tonybenoy.smbdrop.smb.TRASH
+import com.tonybenoy.smbdrop.smb.Deleted
+import com.tonybenoy.smbdrop.smb.Trash
+import com.tonybenoy.smbdrop.smb.trashStore
 import com.tonybenoy.smbdrop.smb.toSmbError
 import kotlinx.coroutines.*
 
@@ -78,9 +80,7 @@ fun DuplicatesScreen(vm: AppVm, d: Destination, root: String, startInGrid: Boole
         val selected = remove
         working = true
         job = scope.launch {
-            val stamp = System.currentTimeMillis().toString()
-            val trash = "$TRASH/$stamp"
-            val moved = ArrayList<Pair<String, String>>()
+            var moved = emptyList<Deleted>()
             var failed = 0
             var differing = 0
             try {
@@ -104,30 +104,37 @@ fun DuplicatesScreen(vm: AppVm, d: Destination, root: String, startInGrid: Boole
                         }
                         running.ensureActive()
                         if (verified.isEmpty()) return@use
-                        c.mkdirs(trash)
-                        verified.forEachIndexed { n, (keep, e) ->
-                            val to = "$trash/$n-${e.name}"
-                            try {
-                                if (c.size(keep.path) != keep.size || c.size(e.path) != e.size) failed++
-                                else if (moved.none { it.first == e.path }) { c.rename(e.path, to, false); moved += e.path to to }
-                            } catch (ex: Exception) { failed++ }
-                        }
+                        // Last look before moving: both the copy and the one being kept must be unchanged.
+                        val ready = verified.filter { (keep, e) ->
+                            (try { c.size(keep.path) == keep.size && c.size(e.path) == e.size } catch (ex: Exception) { false })
+                                .also { if (!it) failed++ }
+                        }.map { it.second }.distinctBy { it.path }
+                        val result = Trash.move(vm.app.pool.trashStore(d), ready)
+                        moved = result.items; failed += result.failed
                     }
                 }
             } catch (ex: CancellationException) { throw ex }
             catch (ex: Exception) { error = tr(ex.toSmbError().userMessage) }
             finally { working = false }
-            val gone = moved.map { it.first }.toSet()
+            val gone = moved.map { it.original }.toSet()
             scan = scan?.let { s -> Scan(s.groups.map { g -> g.filter { it.path !in gone } }.filter { it.size > 1 }, s.scanned - gone.size, s.skippedFolders, s.truncated) }
             remove = remove - gone
-            if (differing > 0) snack.showSnackbar(trf("%1\$d file(s) weren't identical or couldn't be read, so they were kept", differing))
-            if (failed > 0) snack.showSnackbar(trf("%1\$d file(s) couldn't be removed", failed))
-            if (moved.isNotEmpty()) {
-                val r = withTimeoutOrNull(8000) { snack.showSnackbar(trf("Removed %1\$d duplicate(s)", moved.size), tr("Undo"), duration = SnackbarDuration.Indefinite) }
-                if (r == SnackbarResult.ActionPerformed) {
-                    withContext(Dispatchers.IO) { runCatching { vm.app.pool.use(d) { c -> moved.forEach { (from, to) -> c.rename(to, from, false) } } } }
-                    round++
+            var undone = false
+            try {
+                if (differing > 0) snack.showSnackbar(trf("%1\$d file(s) weren't identical or couldn't be read, so they were kept", differing))
+                if (failed > 0) snack.showSnackbar(trf("%1\$d file(s) couldn't be removed", failed))
+                if (moved.isNotEmpty()) {
+                    val r = withTimeoutOrNull(8000) { snack.showSnackbar(trf("Removed %1\$d duplicate(s)", moved.size), tr("Undo"), duration = SnackbarDuration.Indefinite) }
+                    if (r == SnackbarResult.ActionPerformed) {
+                        undone = true
+                        val lost = withContext(Dispatchers.IO) { val s = vm.app.pool.trashStore(d); moved.count { runCatching { Trash.restore(s, it) }.isFailure } }
+                        if (lost > 0) snack.showSnackbar(trf("%1\$d item(s) couldn't be restored. Look in Recently deleted.", lost))
+                        round++
+                    }
                 }
+            } finally {
+                // Also runs if the screen is left while Undo is showing.
+                if (!undone && !d.keepDeleted) vm.app.removeForGood(d, moved)
             }
         }
     }
@@ -204,7 +211,7 @@ fun DuplicatesScreen(vm: AppVm, d: Destination, root: String, startInGrid: Boole
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text(trf("Delete %1\$d item(s)?", picked.size)) },
-        text = { Text(tr("They move to a hidden trash folder on the server, which the app empties after 24 hours. Space is freed then.")) },
+        text = { Text(if (d.keepDeleted) trf("They move to Recently deleted and can be restored for %1\$d days. Space is freed when they are removed from there.", Trash.KEEP_DAYS) else tr("They are removed from the server. You can undo for a few seconds.")) },
         confirmButton = { TextButton({ confirm = false; removeSelected() }) { Text(tr("Remove"), color = danger()) } },
         dismissButton = { TextButton({ confirm = false }) { Text(tr("Cancel")) } })
 }

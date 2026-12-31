@@ -2,6 +2,7 @@ package com.tonybenoy.smbdrop.smb
 
 import com.tonybenoy.smbdrop.data.Crypto
 import com.tonybenoy.smbdrop.data.Destination
+import com.tonybenoy.smbdrop.discovery.WakeOnLan
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
 import com.hierynomus.mssmb2.SMB2CreateDisposition
@@ -31,6 +32,9 @@ sealed class SmbError(val userMessage: String, val retryable: Boolean, val fix: 
     class Permission : SmbError("Permission denied on this share or folder", false, "Choose another folder")
     class DiskFull : SmbError("The server's disk is full", false, "Choose another folder")
     class Gone : SmbError("File no longer exists", false)
+    class Busy(m: String) : SmbError(m, true, "Try again in a moment")
+    class Exists : SmbError("A file or folder with that name already exists", false)
+    class BadName : SmbError("The server doesn't allow that name", false)
     class NoShare : SmbError("That share was not found on this server", false, "Check the share name")
     class Protocol(m: String) : SmbError(m, false, "Export log")
     class Smb1Only : SmbError("This server only supports SMB1, which isn't supported. Enable SMB2/3 on the server.", false, "How to enable SMB2")
@@ -40,14 +44,7 @@ fun Throwable.toSmbError(): SmbError {
     if (this is SmbError) return this
     if (this is SecurityException) return SmbError.Protocol("Lost access to this file. Remove it and share it again.")
     if (this is SMBApiException) {
-        return when (statusCode) {
-            0xC000006DL, 0xC000006AL, 0xC000006EL, 0xC0000071L, 0xC0000072L, 0xC0000234L -> SmbError.Auth()
-            0xC0000022L, 0xC0000043L -> SmbError.Permission()
-            0xC000007FL -> SmbError.DiskFull()
-            0xC0000034L, 0xC000003AL, 0xC0000033L -> SmbError.Gone()
-            0xC00000CCL -> SmbError.NoShare()
-            else -> SmbError.Protocol("${statusCode.toString(16)}: ${message ?: "SMB error"}")
-        }
+        return errorForStatus(statusCode) ?: SmbError.Protocol("${statusCode.toString(16)}: ${message ?: "SMB error"}")
     }
     var t: Throwable? = this
     while (t != null) {
@@ -61,6 +58,23 @@ fun Throwable.toSmbError(): SmbError {
     return SmbError.Protocol(m)
 }
 
+/** NT status codes (MS-ERREF) the app can say something useful about. */
+fun errorForStatus(code: Long): SmbError? = when (code) {
+    0xC000006DL, 0xC000006AL, 0xC000006EL, 0xC0000071L, 0xC0000072L, 0xC0000234L -> SmbError.Auth()
+    0xC0000022L, 0xC00000A2L -> SmbError.Permission()                       // access denied, write protected
+    0xC0000043L, 0xC0000054L, 0xC0000055L, 0xC0000056L ->                   // sharing / lock conflict, delete pending
+        SmbError.Busy("The file is in use on the server")
+    0xC00000BFL, 0xC0000205L -> SmbError.Busy("The server is busy")          // network busy, out of resources
+    0xC00000B5L, 0xC00000C9L, 0xC0000203L, 0xC000020CL, 0xC000035CL ->      // timeout, share or session dropped
+        SmbError.Network()
+    0xC000007FL, 0xC0000044L -> SmbError.DiskFull()                          // disk full, quota exceeded
+    0xC0000034L, 0xC000003AL -> SmbError.Gone()
+    0xC0000035L -> SmbError.Exists()
+    0xC0000033L -> SmbError.BadName()
+    0xC00000CCL -> SmbError.NoShare()
+    else -> null
+}
+
 data class RemoteEntry(
     val name: String, val path: String, val isDir: Boolean, val size: Long, val modified: Long,
 )
@@ -69,7 +83,7 @@ private const val DIR = 0x10L
 const val TRASH = ".smbdrop-trash"
 
 /** One live SMB connection to a destination's share. All calls are blocking; use on Dispatchers.IO. */
-class SmbConn(val dest: Destination) : AutoCloseable {
+class SmbConn(val dest: Destination) : AutoCloseable, TrashStore {
     private val client: SMBClient
     private var connection: Connection? = null
     private var session: Session? = null
@@ -104,7 +118,13 @@ class SmbConn(val dest: Destination) : AutoCloseable {
             connection = c
             session = c.authenticate(auth())
             return session!!
-        } catch (e: Exception) { close(); throw e.toSmbError() }
+        } catch (e: Exception) {
+            close()
+            val err = e.toSmbError()
+            // A sleeping server: wake it, and let the normal retries reach it once it is up.
+            if (err is SmbError.Network) WakeOnLan.sendThrottled(dest.mac)
+            throw err
+        }
     }
 
     @Synchronized fun disk(): DiskShare {
@@ -127,21 +147,21 @@ class SmbConn(val dest: Destination) : AutoCloseable {
 
     fun absolute(p: String) = full(p)
 
-    fun list(path: String): List<RemoteEntry> = try {
+    override fun list(path: String): List<RemoteEntry> = try {
         disk().list(full(path)).filter { it.fileName != "." && it.fileName != ".." && it.fileName != TRASH }.map {
             val dir = (it.fileAttributes and DIR) != 0L
             RemoteEntry(it.fileName, listOf(path.trim('/'), it.fileName).filter { s -> s.isNotEmpty() }.joinToString("/"),
-                dir, it.endOfFile, it.changeTime.toEpochMillis())
+                dir, it.endOfFile, it.lastWriteTime.toEpochMillis())
         }
     } catch (e: Exception) { throw e.toSmbError() }
 
-    fun exists(path: String): Boolean = try { disk().let { it.fileExists(full(path)) || it.folderExists(full(path)) } } catch (e: Exception) { throw e.toSmbError() }
+    override fun exists(path: String): Boolean = try { disk().let { it.fileExists(full(path)) || it.folderExists(full(path)) } } catch (e: Exception) { throw e.toSmbError() }
     fun fileExists(path: String): Boolean = try { disk().fileExists(full(path)) } catch (e: Exception) { throw e.toSmbError() }
     fun size(path: String): Long = try { disk().getFileInformation(full(path)).standardInformation.endOfFile } catch (e: Exception) { throw e.toSmbError() }
 
     fun fileId(path: String): Long = try { disk().getFileInformation(full(path)).internalInformation.indexNumber } catch (e: Exception) { throw e.toSmbError() }
 
-    fun mkdirs(path: String) {
+    override fun mkdirs(path: String) {
         try {
             val d = disk()
             var cur = ""
@@ -152,11 +172,11 @@ class SmbConn(val dest: Destination) : AutoCloseable {
         } catch (e: Exception) { throw e.toSmbError() }
     }
 
-    fun delete(path: String, isDir: Boolean) {
+    override fun delete(path: String, isDir: Boolean) {
         try { if (isDir) disk().rmdir(full(path), true) else disk().rm(full(path)) } catch (e: Exception) { throw e.toSmbError() }
     }
 
-    fun rename(path: String, newPath: String, isDir: Boolean) {
+    override fun rename(path: String, newPath: String, isDir: Boolean) {
         try {
             val d = disk()
             val acc = EnumSet.of(AccessMask.DELETE, AccessMask.GENERIC_READ)
@@ -183,6 +203,15 @@ class SmbConn(val dest: Destination) : AutoCloseable {
         try { f.rename(full(newPath), replace) } catch (e: Exception) { throw e.toSmbError() }
     }
 
+    override fun readText(path: String): String = try {
+        openRead(path).use { it.inputStream.readBytes().toString(Charsets.UTF_8) }
+    } catch (e: Exception) { throw e.toSmbError() }
+
+    override fun writeText(path: String, text: String) {
+        try { openWrite(path, truncate = true).use { f -> f.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) } } }
+        catch (e: Exception) { throw e.toSmbError() }
+    }
+
     fun freeSpace(): Long = try { disk().shareInformation.freeSpace } catch (e: Exception) { -1 }
 
     @Synchronized override fun close() {
@@ -199,6 +228,17 @@ class SmbConn(val dest: Destination) : AutoCloseable {
             bcInstalled = true
         }
     }
+}
+
+/** Trash operations on pooled connections, each with the pool's reconnect-once behaviour. */
+fun SmbPool.trashStore(d: Destination): TrashStore = object : TrashStore {
+    override fun list(path: String) = use(d) { it.list(path) }
+    override fun exists(path: String) = use(d) { it.exists(path) }
+    override fun mkdirs(path: String) = use(d) { it.mkdirs(path) }
+    override fun rename(path: String, newPath: String, isDir: Boolean) = use(d) { it.rename(path, newPath, isDir) }
+    override fun delete(path: String, isDir: Boolean) = use(d) { it.delete(path, isDir) }
+    override fun readText(path: String) = use(d) { it.readText(path) }
+    override fun writeText(path: String, text: String) = use(d) { it.writeText(path, text) }
 }
 
 /** Pool of one connection per destination, reused across transfers. */

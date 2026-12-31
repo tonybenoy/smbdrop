@@ -48,14 +48,19 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app = application as App
-        val files = collect(intent)
         val srcPkg = referrer?.host
         val shortcutDest = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.removePrefix("dest_")?.toLongOrNull()
         val s = runBlocking { app.prefs.get() }
         if (Build.VERSION.SDK_INT >= 33 && !androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled())
             registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         setContent {
-            SmbTheme(s.theme, s.glass, s.language) { ShareSheet(files, srcPkg, shortcutDest) { finish() } }
+            SmbTheme(s.theme, s.glass, s.language) {
+                // Hundreds of files take a while to describe; do it off the main thread.
+                var files by remember { mutableStateOf<List<SourceFile>?>(null) }
+                LaunchedEffect(Unit) { files = withContext(Dispatchers.IO) { collect(intent) } }
+                files?.let { f -> ShareSheet(f, srcPkg, shortcutDest) { finish() } }
+                    ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
         }
     }
 
