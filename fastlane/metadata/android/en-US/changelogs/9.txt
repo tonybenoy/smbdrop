@@ -1,0 +1,6 @@
+• Recently deleted: restore deleted files and duplicates for 30 days, or turn it off per server
+• Wake-on-LAN: add a server's MAC address to wake it when it's asleep
+• Sort by name, date, size or type; numbers now sort naturally
+• Busy or locked files are retried, with clearer error messages
+• Blocked uploads no longer hold up the queue; faster backup of large libraries
+• Smoother sharing of many files at once
