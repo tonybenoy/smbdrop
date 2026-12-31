@@ -104,8 +104,22 @@ fun Root(vm: AppVm, onLockChanged: () -> Unit) {
     if (needsOnboarding) { Onboarding(vm, onSkip = { skipped = true }); return }
     if (tutorial) { Tutorial { tutorial = false; scope.launch { vm.prefs.setTutorialSeen(true) } }; return }
 
+    // Undo for deletes is shown here so that it stays when the screen that deleted is left.
+    val deletions = (ctx0.applicationContext as App).deletions
+    val offers by deletions.offers.collectAsState()
+    val lost by deletions.lost.collectAsState()
+    val undoSnack = remember { SnackbarHostState() }
+    val offer = offers.lastOrNull()
+    LaunchedEffect(offer) {
+        if (offer != null && undoSnack.showSnackbar(offer.message, tr("Undo"), duration = SnackbarDuration.Indefinite) == SnackbarResult.ActionPerformed) offer.undo()
+    }
+    LaunchedEffect(lost) {
+        if (lost > 0) { undoSnack.showSnackbar(trf("%1\$d item(s) couldn't be restored. Look in Recently deleted.", lost)); deletions.lost.value = 0 }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        Aurora(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f)) {
+        Aurora(Modifier.fillMaxSize()) {
             val reduce = rememberReduceMotion()
             androidx.compose.animation.AnimatedContent(tab, transitionSpec = {
                 if (reduce) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
@@ -118,6 +132,8 @@ fun Root(vm: AppVm, onLockChanged: () -> Unit) {
                     else -> SettingsScreen(vm, onLockChanged) { tutorial = true }
                 }
             }
+        }
+        SnackbarHost(undoSnack, Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp))
         }
         if (open.isNotEmpty()) TransferPill(open, { queue = true })
         AppNavBar(tab, { tab = it })

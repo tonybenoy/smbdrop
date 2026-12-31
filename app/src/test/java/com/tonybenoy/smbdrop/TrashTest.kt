@@ -1,6 +1,9 @@
 package com.tonybenoy.smbdrop
 
+import com.tonybenoy.smbdrop.data.Destination
 import com.tonybenoy.smbdrop.smb.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -85,5 +88,33 @@ class TrashTest {
     @Test fun itemsWithoutAnIndexAreStillListed() {
         val s = FakeStore().apply { file("$TRASH/$now/left.txt") }
         assertEquals("left.txt", Trash.list(s).single().original)
+    }
+
+    /** Delete "a" through [Deletions], optionally press Undo, and wait for the offer to end. */
+    private fun deleteOne(keep: Boolean, undo: Boolean): FakeStore = runBlocking {
+        val s = FakeStore().apply { file("a") }
+        val scope = CoroutineScope(SupervisorJob())
+        val deletions = Deletions(scope) { s }
+        val d = Destination(nickname = "n", host = "h", share = "s", keepDeleted = keep)
+        deletions.delete(d, if (undo) 60_000 else 50, { "Deleted" }) { Trash.move(it, listOf(entry("a"))) }.await()
+        if (undo) deletions.offers.value.single().undo()
+        withTimeout(5000) { scope.coroutineContext.job.children.toList().joinAll() }
+        assertTrue(deletions.offers.first().isEmpty())
+        scope.cancel()
+        s
+    }
+
+    @Test fun expiredOfferRemovesForGoodWhenNotKept() {
+        val s = deleteOne(keep = false, undo = false)
+        assertFalse(s.exists("a"))
+        assertTrue(Trash.list(s).isEmpty())
+    }
+
+    @Test fun expiredOfferKeepsTheFileWhenKept() {
+        assertEquals(listOf("a"), Trash.list(deleteOne(keep = true, undo = false)).map { it.original })
+    }
+
+    @Test fun undoRestoresEvenWhenNotKept() {
+        assertTrue(deleteOne(keep = false, undo = true).exists("a"))
     }
 }

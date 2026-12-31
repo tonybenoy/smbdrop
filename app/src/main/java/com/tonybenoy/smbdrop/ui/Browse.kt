@@ -99,6 +99,9 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var duplicates by remember { mutableStateOf(false) }
     var deletedOpen by remember { mutableStateOf(false) }
     var waking by remember { mutableStateOf(false) }
+    val restored by vm.app.deletions.restored.collectAsState()
+    var seenRestored by remember { mutableIntStateOf(restored) }
+    LaunchedEffect(restored) { if (restored != seenRestored) { seenRestored = restored; reload++ } }
     val offlineItems by vm.app.db.offline().all().collectAsState(emptyList())
     var copyStep by remember { mutableStateOf<String?>(null) }   // null | "dest" | "folder"
     var copyDest by remember { mutableStateOf<Destination?>(null) }
@@ -233,23 +236,6 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         if (r == SnackbarResult.ActionPerformed) {
             withContext(Dispatchers.IO) { runCatching { vm.app.pool.use(d) { c -> moved.reversed().forEach { (from, to, dir) -> c.rename(to, from, dir) } } } }
             reload++
-        }
-    }
-    /** Offers Undo. If this server doesn't keep deleted files, they are removed once that offer ends. */
-    suspend fun offerRestore(r: Trash.Moved) {
-        var undone = false
-        try {
-            if (r.failed > 0) snack.showSnackbar(trf("%1\$d file(s) couldn't be removed", r.failed))
-            if (r.items.isEmpty()) return
-            val msg = if (r.items.size == 1) trf("Deleted %1\$s", r.items[0].name) else trf("Deleted %1\$d items", r.items.size)
-            undone = withTimeoutOrNull(6000) { snack.showSnackbar(msg, tr("Undo"), duration = SnackbarDuration.Indefinite) } == SnackbarResult.ActionPerformed
-            if (!undone) return
-            val lost = withContext(Dispatchers.IO) { val s = vm.app.pool.trashStore(d); r.items.count { runCatching { Trash.restore(s, it) }.isFailure } }
-            reload++
-            if (lost > 0) snack.showSnackbar(trf("%1\$d item(s) couldn't be restored. Look in Recently deleted.", lost))
-        } finally {
-            // Also runs if the screen is left while Undo is showing.
-            if (!undone && !d.keepDeleted) vm.app.removeForGood(d, r.items)
         }
     }
     fun startDownload() {
@@ -480,10 +466,16 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     val what = which; dialog = null
                     scope.launch(Dispatchers.IO) {
                         var renamed: Triple<String, String, Boolean>? = null
-                        var deleted: Trash.Moved? = null
+                        var deleted: kotlinx.coroutines.Deferred<Trash.Moved>? = null
                         try {
-                            if (what == "delete") deleted = Trash.move(vm.app.pool.trashStore(d), selected.mapNotNull { p -> entries.firstOrNull { it.path == p } })
-                            else vm.app.pool.use(d) { c ->
+                            if (what == "delete") {
+                                val picked = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }
+                                deleted = vm.app.deletions.delete(d, 6000, { r ->
+                                    val done = if (r.items.size == 1) trf("Deleted %1\$s", r.items[0].name) else trf("Deleted %1\$d items", r.items.size)
+                                    if (r.failed == 0) done else done + " · " + trf("%1\$d file(s) couldn't be removed", r.failed)
+                                }) { Trash.move(it, picked) }
+                                deleted.await()
+                            } else vm.app.pool.use(d) { c ->
                                 when (what) {
                                     "mkdir" -> c.mkdirs(listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"))
                                     "rename" -> entries.firstOrNull { it.path == selected.first() }?.let { e -> val np = listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"); c.rename(e.path, np, e.isDir); renamed = Triple(e.path, np, e.isDir) }
@@ -492,7 +484,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                         } catch (e: Exception) { error = tr(e.toSmbError().userMessage) }
                         selected = emptySet(); reload++
                         renamed?.let { r -> launch { offerUndo(tr("Renamed"), listOf(r)) } }
-                        deleted?.let { r -> scope.launch { offerRestore(r) } }
+                        // With nothing moved there is no Undo offer to carry the failure count.
+                        deleted?.let { job -> scope.launch { runCatching { job.await() }.getOrNull()?.let { r -> if (r.items.isEmpty() && r.failed > 0) snack.showSnackbar(trf("%1\$d file(s) couldn't be removed", r.failed)) } } }
                     }
                 }) { Text(if (which == "delete") tr("Delete") else tr("OK"), color = if (which == "delete") danger() else MaterialTheme.colorScheme.primary) }
             },

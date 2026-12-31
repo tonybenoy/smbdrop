@@ -37,7 +37,8 @@ fun RecentlyDeletedScreen(vm: AppVm, d: Destination, onClose: () -> Unit) {
     val snack = remember { SnackbarHostState() }
     BackHandler { if (!busy) onClose() }
 
-    LaunchedEffect(round) {
+    val restored by vm.app.deletions.restored.collectAsState()
+    LaunchedEffect(round, restored) {
         error = null
         try { items = withContext(Dispatchers.IO) { Trash.purgeExpired(store); Trash.list(store) } }
         catch (e: CancellationException) { throw e }
