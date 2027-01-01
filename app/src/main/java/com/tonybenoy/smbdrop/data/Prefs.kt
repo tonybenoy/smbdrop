@@ -11,7 +11,6 @@ private val Context.store by preferencesDataStore("settings")
 
 data class Settings(
     val theme: String = "system",          // system | light | dark
-    val glass: String = "full",            // full | reduced | off
     val concurrency: Int = 2,
     val defaultDestination: Long = 0,
     val askEveryTime: Boolean = false,
@@ -40,7 +39,7 @@ data class Settings(
 
 class Prefs(private val c: Context) {
     private object K {
-        val theme = stringPreferencesKey("theme"); val glass = stringPreferencesKey("glass")
+        val theme = stringPreferencesKey("theme")
         val conc = intPreferencesKey("conc"); val defDest = longPreferencesKey("defDest")
         val ask = booleanPreferencesKey("ask"); val mobile = booleanPreferencesKey("mobile")
         val bio = booleanPreferencesKey("bio"); val hash = booleanPreferencesKey("hash")
@@ -54,7 +53,7 @@ class Prefs(private val c: Context) {
 
     val flow: Flow<Settings> = c.store.data.map { p ->
         Settings(
-            p[K.theme] ?: "system", p[K.glass] ?: "full", p[K.conc] ?: 2, p[K.defDest] ?: 0,
+            p[K.theme] ?: "system", p[K.conc] ?: 2, p[K.defDest] ?: 0,
             p[K.ask] ?: false, p[K.mobile] ?: false, p[K.bio] ?: false, p[K.hash] ?: false,
             p[K.nP] ?: true, p[K.nD] ?: true, p[K.nE] ?: true, p[K.nB] ?: true,
             p[K.paused] ?: 0, p[K.onb] ?: false, p[K.wifi] ?: "", p[K.night] ?: false, p[K.bat] ?: 0, p[K.tut] ?: false, p[K.lang] ?: "system", p[K.wStart] ?: (22 * 60), p[K.wEnd] ?: (7 * 60), p[K.wOver] ?: 0, p[K.wDays] ?: 127, p[K.hideBatt] ?: false, p[K.encAuth] ?: true, p[K.vault] ?: emptySet(),
@@ -67,7 +66,6 @@ class Prefs(private val c: Context) {
     suspend fun remember(secret: String) = c.store.edit { it[K.vault] = (it[K.vault] ?: emptySet()) + secret }
     suspend fun forgetVault() = c.store.edit { it.remove(K.vault) }
     suspend fun setTheme(v: String) = c.store.edit { it[K.theme] = v }
-    suspend fun setGlass(v: String) = c.store.edit { it[K.glass] = v }
     suspend fun setConcurrency(v: Int) = c.store.edit { it[K.conc] = v.coerceIn(1, 4) }
     suspend fun setDefaultDestination(v: Long) = c.store.edit { it[K.defDest] = v }
     suspend fun setAsk(v: Boolean) = c.store.edit { it[K.ask] = v }

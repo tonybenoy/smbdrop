@@ -140,7 +140,7 @@ fun QueueSheet(vm: AppVm, onDismiss: () -> Unit) {
         "Failed" -> open.filter { it.state == TState.FAILED }
         else -> done
     }
-    GlassSheet(onDismiss) {
+    AppSheet(onDismiss) {
         Text(tr("Transfers"), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Active", "Waiting", "Failed", "Done").forEach { f ->

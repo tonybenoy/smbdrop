@@ -84,7 +84,7 @@ fun ScreenTitle(text: String, sub: String? = null, modifier: Modifier = Modifier
 
 @Composable
 fun Card28(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val m = modifier.fillMaxWidth().clip(Shapes28).background(MaterialTheme.colorScheme.surfaceContainer).let { if (onClick != null) it.clickable(onClick = onClick) else it }
+    val m = modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainer).let { if (onClick != null) it.clickable(onClick = onClick) else it }
     Column(m.padding(16.dp), content = content)
 }
 
@@ -149,7 +149,7 @@ fun rememberReduceMotion(): Boolean {
     return remember { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
 }
 
-/** Friendly empty state: a glass medallion that springs in, a title, an optional hint and one action. */
+/** Friendly empty state: an icon medallion, a title, an optional hint and one action. */
 @Composable
 fun EmptyState(emoji: String, title: String, action: String? = null, hint: String? = null, onAction: () -> Unit = {}) {
     val icon = when (emoji) { "📂" -> Icons.Filled.FolderOpen; "🔎" -> Icons.Filled.Search; else -> null }
@@ -166,7 +166,7 @@ fun EmptyState(emoji: String, title: String, action: String? = null, hint: Strin
 /** Standard Material 3 modal bottom sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GlassSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun AppSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,

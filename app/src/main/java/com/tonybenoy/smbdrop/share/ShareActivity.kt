@@ -54,7 +54,7 @@ class ShareActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 && !androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled())
             registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         setContent {
-            SmbTheme(s.theme, s.glass, s.language) {
+            SmbTheme(s.theme, s.language) {
                 // Hundreds of files take a while to describe; do it off the main thread.
                 var files by remember { mutableStateOf<List<SourceFile>?>(null) }
                 LaunchedEffect(Unit) { files = withContext(Dispatchers.IO) { collect(intent) } }
@@ -158,7 +158,7 @@ class ShareActivity : ComponentActivity() {
 
         Box(Modifier.fillMaxSize().clickableNoRipple { close() }, contentAlignment = Alignment.BottomCenter) {
             Column(
-                Modifier.fillMaxWidth().clickableNoRipple {}.statusBarsPadding().navigationBarsPadding().imePadding().padding(12.dp).glass(Shapes28, strong = true).verticalScroll(rememberScrollState()).padding(20.dp),
+                Modifier.fillMaxWidth().clickableNoRipple {}.statusBarsPadding().navigationBarsPadding().imePadding().padding(12.dp).cardSurface().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (sent != null) {

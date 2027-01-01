@@ -1,11 +1,8 @@
 package com.tonybenoy.smbdrop.ui
 
-import android.app.ActivityManager
-import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -16,36 +13,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tonybenoy.smbdrop.transfer.Conditions
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import androidx.compose.foundation.border
 
 val SuccessLight = Color(0xFF1F9D66); val SuccessDark = Color(0xFF4CC38A)
 val WarnLight = Color(0xFFC98A00); val WarnDark = Color(0xFFF2B33D)
 val ErrLight = Color(0xFFD83A3A); val ErrDark = Color(0xFFFF6B6B)
 
-data class Glass(val realBlur: Boolean, val reduced: Boolean, val off: Boolean, val hazeState: HazeState, val dark: Boolean)
-val LocalGlass = compositionLocalOf<Glass> { error("no glass") }
+private val LocalDark = compositionLocalOf<Boolean> { error("no theme") }
 
-/** Standard corner radius for cards and tiles (name kept from the old, rounder design). */
-val Shapes28 = RoundedCornerShape(16.dp)
+/** Standard corner radius for cards and tiles. */
+val CardShape = RoundedCornerShape(16.dp)
 val Pill = RoundedCornerShape(50)
 
 @Composable
-fun SmbTheme(theme: String, glassMode: String, language: String = "system", content: @Composable () -> Unit) {
+fun SmbTheme(theme: String, language: String = "system", content: @Composable () -> Unit) {
     SideEffect { I18n.lang = language }
     val ctx = LocalContext.current
     val dark = when (theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
@@ -57,30 +42,25 @@ fun SmbTheme(theme: String, glassMode: String, language: String = "system", cont
         else -> lightColorScheme(primary = accentLight, background = Color(0xFFF6F7FB), surface = Color(0xFFF6F7FB),
             onBackground = Color(0xFF0E1015), onSurface = Color(0xFF0E1015))
     }
-    val am = ctx.getSystemService(ActivityManager::class.java)
-    val canBlur = Build.VERSION.SDK_INT >= 31 && !am.isLowRamDevice && !Conditions.powerSave(ctx)
-    val hz = remember { HazeState() }
-    val g = Glass(realBlur = canBlur && glassMode == "full", reduced = glassMode == "reduced" || (!canBlur && glassMode == "full"),
-        off = glassMode == "off", hazeState = hz, dark = dark)
     MaterialTheme(colorScheme = scheme, typography = appTypography()) {
-        CompositionLocalProvider(LocalGlass provides g) {
+        CompositionLocalProvider(LocalDark provides dark) {
             Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) { content() }
         }
     }
 }
 
-@Composable fun success() = if (LocalGlass.current.dark) SuccessDark else SuccessLight
-@Composable fun warning() = if (LocalGlass.current.dark) WarnDark else WarnLight
-@Composable fun danger() = if (LocalGlass.current.dark) ErrDark else ErrLight
+@Composable fun success() = if (LocalDark.current) SuccessDark else SuccessLight
+@Composable fun warning() = if (LocalDark.current) WarnDark else WarnLight
+@Composable fun danger() = if (LocalDark.current) ErrDark else ErrLight
 
-/** Flat tonal surface (the old glass material is gone). Kept as a modifier so existing call sites stay simple. */
+/** Flat tonal surface. */
 @Composable
-fun Modifier.glass(shape: Shape = Shapes28, blur: Dp = 24.dp, strong: Boolean = false): Modifier =
+fun Modifier.cardSurface(shape: Shape = CardShape): Modifier =
     this.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer)
 
 /** Plain themed background behind every screen. */
 @Composable
-fun Aurora(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun ScreenBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), content = content)
 }
 

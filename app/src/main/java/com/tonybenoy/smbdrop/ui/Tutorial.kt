@@ -38,7 +38,7 @@ private val steps = listOf(
             "Folder templates: {yyyy} {MM} {dd} {device} {ext}. Example: Photos/{yyyy}/{MM}.",
             "First matching rule wins; reorder with the arrows.",
             "No rule matches → default destination, or ask every time.")),
-    Step("📶", "The queue", "Tap the pill above the tab bar to open the queue. Nothing fails silently.",
+    Step("📶", "The queue", "Tap the transfer bar above the tabs to open the queue. Nothing fails silently.",
         listOf("Tabs: Active, Waiting, Failed, Done — with speed and time left.",
             "Swipe left to cancel, right to send that file first. Pause or resume one file or all.",
             "Wi-Fi drops? Uploads pause and continue from where they stopped.",
@@ -62,8 +62,7 @@ private val steps = listOf(
             "Guest shares and DOMAIN\\user logins are supported; SMB 2/3 only.",
             "No analytics. “Export log” shares a troubleshooting file when you ask.")),
     Step("⚙️", "Settings and tips", "Make it behave the way you like.",
-        listOf("Glass intensity: full, reduced or off (also auto-reduces in battery saver).",
-            "Concurrent transfers 1–4 and optional SHA-256 verification.",
+        listOf("Concurrent transfers 1–4 and optional SHA-256 verification.",
             "Home → Pause 1 h stops everything temporarily.",
             "On OnePlus, Xiaomi, Samsung: allow SMB Drop to run unrestricted in the background.",
             "You can reopen this tutorial any time from Settings.")),
@@ -74,7 +73,7 @@ fun Tutorial(onClose: () -> Unit) {
     val pager = rememberPagerState { steps.size }
     val scope = rememberCoroutineScope()
     BackHandler { onClose() }
-    Aurora {
+    ScreenBackground {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClose) { Text(if (pager.currentPage == steps.size - 1) tr("Close") else tr("Skip")) }
@@ -86,7 +85,7 @@ fun Tutorial(onClose: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(tr(s.title), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Text(tr(s.body), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-                    Column(Modifier.fillMaxWidth().glass(Shapes28).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.fillMaxWidth().cardSurface().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         s.tips.forEach { t -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text("•", color = MaterialTheme.colorScheme.primary); Text(tr(t)) } }
                     }
                     Spacer(Modifier.height(16.dp))

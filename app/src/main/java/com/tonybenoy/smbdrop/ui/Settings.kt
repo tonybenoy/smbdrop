@@ -169,7 +169,7 @@ fun SettingsScreen(vm: AppVm, onLockChanged: () -> Unit, onTutorial: () -> Unit 
         }
     }
 
-    if (addServer || editDest != null) GlassSheet({ addServer = false; editDest = null }) {
+    if (addServer || editDest != null) AppSheet({ addServer = false; editDest = null }) {
         AddServerFlow(vm, editDest) { addServer = false; editDest = null }
     }
     ruleEdit?.let { r -> RuleEditor(vm, r, dests) { ruleEdit = null } }

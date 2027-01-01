@@ -100,7 +100,7 @@ fun BackupScreen(vm: AppVm) {
         }
     }
 
-    if (showAdd) GlassSheet({ showAdd = false }) {
+    if (showAdd) AppSheet({ showAdd = false }) {
         Text(tr("Add backup source"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         listOf("CAMERA" to "Camera photos & videos", "SCREENSHOTS" to "Screenshots", "FOLDER" to "Pick a folder…").forEach { (t, l) ->
             TextButton({
@@ -123,7 +123,7 @@ fun BackupEditor(vm: AppVm, b0: BackupSource, dests: List<Destination>, onDismis
     var repeat by remember { mutableStateOf("") }
     val hadKey = b0.encSecret.isNotEmpty()
     val lockOk = !own || (password == repeat && (password.isNotEmpty() || hadKey))
-    GlassSheet(onDismiss) {
+    AppSheet(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(b.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Text(tr("Destination"))
@@ -162,7 +162,7 @@ fun RuleEditor(vm: AppVm, r0: RoutingRule, dests: List<Destination>, onDismiss: 
     var browse by remember { mutableStateOf(false) }
     val favs by com.tonybenoy.smbdrop.App.instance.db.favourites().all().collectAsState(emptyList())
     val sample = com.tonybenoy.smbdrop.routing.FileInfo("IMG_0001.jpg", "image/jpeg", System.currentTimeMillis())
-    GlassSheet(onDismiss) {
+    AppSheet(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (r.id == 0L) tr("New rule") else tr("Edit rule"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

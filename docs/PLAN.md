@@ -12,7 +12,7 @@ SMB Drop is an Android app that makes a home or office SMB share feel like part 
 - Uploads never silently fail: every file is queued, resumable, and visible.
 - Backup runs on its own under the user's rules (network, charging, folders).
 - The share appears in Android's system file picker, so other apps can open and save files on it.
-- A calm, modern interface with a liquid-glass look that still works on older and low-end phones.
+- A calm, modern interface with a flat Material 3 look that still works on older and low-end phones.
 
 **Non-goals for v1**
 
@@ -21,7 +21,7 @@ SMB Drop is an Android app that makes a home or office SMB share feel like part 
 - Media streaming beyond handing a file to the user's video or music app.
 - Tablet- and foldable-specific layouts (they work, but are not optimised).
 
-**Platform**: Android 8.0+ (API 26), target the latest SDK. Full glass effects on Android 12+ (API 31); a frosted fallback below that. SMB2 and SMB3 only; SMB1 is not supported for security reasons.
+**Platform**: Android 8.0+ (API 26), target the latest SDK. Dynamic colour on Android 12+ (API 31). SMB2 and SMB3 only; SMB1 is not supported for security reasons.
 
 ## Users and use cases
 
@@ -102,7 +102,7 @@ Each feature lists what it does and the rules that make it behave well.
 ### Share target
 
 - Accepts `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for `*/*`, including text and URLs.
-- Opens as a glass bottom sheet over the source app, not a full screen; closes the moment files are queued.
+- Opens as a bottom sheet over the source app, not a full screen; closes the moment files are queued.
 - Sheet shows: file count and total size, the destination chosen by routing, a "Change" chip, and a Send button.
 - Direct Share shortcuts for the 4 most used destinations.
 - Files are copied into the queue by URI permission; if the source app revokes access, the app copies the file to a private cache first (only for files under a size limit, e.g. 200 MB).
@@ -176,70 +176,32 @@ Each feature lists what it does and the rules that make it behave well.
 
 ### Settings
 
-- Appearance: system, light, dark; glass intensity (full, reduced, off).
+- Appearance: system, light, dark.
 - Notifications: per category (progress, completed, errors, backup summaries).
 - Advanced: SMB dialect limits, timeouts, concurrent uploads (1–4), log export for troubleshooting.
 
-## Design language: liquid glass on Android
+## Design language: flat Material 3
 
-Glass is used for the app's chrome (navigation, sheets, toolbars, the progress pill), while content (file lists, photos, settings) sits on solid surfaces. This keeps the look modern and light without hurting readability or battery. Liquid glass is Apple's design language, so on Android it is recreated in Jetpack Compose and blended with Material 3 Expressive behaviour, so the app still feels native.
-
-### The glass material
-
-Each glass surface is built from five layers, back to front:
-
-1. **Backdrop blur** of whatever is behind it: 24 dp radius for bars, 32 dp for sheets (Compose `Haze` library or `RenderEffect` on API 31+).
-2. **Tint**: white at 16% in light mode, near-black at 32% in dark mode, slightly coloured by the accent.
-3. **Grain**: 2% noise texture so the blur does not look flat or band.
-4. **Edge highlight**: a 1 dp gradient stroke, bright at the top-left and fading out, which gives the "liquid" rim.
-5. **Soft shadow**: large, low-opacity shadow to lift the surface off the content.
-
-| Token | Light | Dark |
-| --- | --- | --- |
-| Glass tint | white 16% | #0B0D12 at 32% |
-| Glass tint, reduced mode | white 88% | #14161C at 92% |
-| Edge highlight | white 55% → 0% | white 22% → 0% |
-| Surface (content) | #F6F7FB | #0E1015 |
-| Text primary | #0E1015 | #F2F4F8 |
-| Accent | dynamic (Material You), fallback #3D7BFF | dynamic, fallback #7AA5FF |
-| Success / warning / error | #1F9D66 / #C98A00 / #D83A3A | #4CC38A / #F2B33D / #FF6B6B |
+The app uses standard Material 3 components on solid, tonal surfaces, so it feels native and stays readable and light on the battery.
 
 ### Shape, type and colour
 
-- **Shapes**: 28 dp radius for sheets and cards, fully rounded pills for buttons, chips and the bottom bar.
+- **Shapes**: 16 dp radius for cards and tiles, fully rounded pills for buttons.
 - **Type**: Roboto Flex (variable). Display 32/40 semibold, title 20/28 medium, body 16/24, label 13/18 medium. Numbers in progress views use tabular figures.
-- **Colour**: Material You dynamic colour picks the accent from the wallpaper; a soft gradient "aurora" in the accent hue sits behind the home screen so the glass has something to refract.
-- **Icons**: Material Symbols Rounded, weight 400, filled when selected.
-
-### Motion
-
-- Spring-based motion (Material 3 Expressive physics): sheets and the progress pill stretch and settle rather than slide linearly.
-- The share sheet morphs from the Send button into the progress pill on the home screen, so the user sees where their files went.
-- Progress uses a liquid fill inside the pill; completed items collapse with a short check animation.
-- All motion respects the system "remove animations" setting, falling back to fades.
+- **Colour**: Material You dynamic colour on Android 12+, with a fixed blue accent below that. Light and dark themes.
 
 ### Key components
 
-- **Floating glass navigation bar**: pill-shaped, 4 tabs, floats 12 dp above the system bar.
-- **Glass top bar**: transparent at rest, turns to glass when content scrolls under it.
-- **Glass bottom sheets**: share sheet, destination picker, rule editor, conflict prompts.
-- **Transfer pill**: compact, always-visible glass pill showing active transfers; tap to expand into the queue.
+- **Bottom navigation bar**: the standard Material 3 bar with 4 tabs.
+- **Transfer bar**: a slim strip above the tabs showing active transfers; tap to open the queue.
+- **Bottom sheets**: share sheet, destination picker, rule editor, conflict prompts.
 - **Destination chips**: coloured dot + nickname; used in the share sheet and rules.
-- **Status cards**: solid surfaces with a coloured left edge for warnings and errors, each with one action button.
+- **Status cards**: solid surfaces for warnings and errors, each with one action button.
 
 ### Accessibility
 
-- Text on glass must hit 4.5:1 contrast; the tint increases automatically over bright or busy backgrounds.
-- "Glass intensity" setting (full, reduced, off) and the system high-contrast text setting switch to the reduced tint.
 - Touch targets at least 48 dp; layouts tested at 200% font size and with TalkBack.
 - Status is never shown by colour alone: every state has an icon and a label.
-
-### Performance and fallbacks
-
-- Real blur only on Android 12+; below that, the reduced (near-opaque) tint is used with the same edge highlight.
-- Blur turns off in battery saver and on devices that report low RAM.
-- At most three glass surfaces on screen at once; never blur behind individual list items.
-- Target: 120 fps scrolling on recent phones, no dropped frames below 60 fps on mid-range ones.
 
 ## Screens and flows
 
@@ -279,7 +241,7 @@ The app has four tabs plus the share sheet, which is the screen people will see 
 **Browse**
 
 - Server list with status, then shares, then the folder view.
-- Folder view: breadcrumb in the glass top bar, list/grid toggle, sort, search field, and a floating Upload button.
+- Folder view: breadcrumb in the top bar, list/grid toggle, sort, search field, and a floating Upload button.
 - Long-press for multi-select: download, share, move, rename, delete.
 
 **Backup**
@@ -307,7 +269,7 @@ The app has four tabs plus the share sheet, which is the screen people will see 
 
 1. User taps Share → SMB Drop (or a Direct Share destination).
 2. Sheet opens with the routed destination already chosen.
-3. Tap Send → sheet closes, a toast-like glass pill confirms "40 files queued to Home NAS".
+3. Tap Send → sheet closes, a toast confirms "40 files queued to Home NAS".
 4. Progress shows in a notification; tap opens the queue.
 
 **Upload interrupted**
@@ -344,7 +306,7 @@ A single-activity Kotlin app with feature modules on top of one SMB core and one
 
 ### Stack
 
-- Kotlin, coroutines and Flow; Jetpack Compose with Material 3; Haze for backdrop blur.
+- Kotlin, coroutines and Flow; Jetpack Compose with Material 3.
 - **smbj** for SMB2/3; smbj-rpc for listing shares on a server.
 - WorkManager (foreground, `dataSync` type) for transfers and backup scans.
 - Room for all app data; DataStore for settings; Android Keystore for secrets.
@@ -355,7 +317,7 @@ A single-activity Kotlin app with feature modules on top of one SMB core and one
 
 | Module | Responsibility |
 | --- | --- |
-| `app` | Activities, navigation, glass theme, DI setup |
+| `app` | Activities, navigation, theme, DI setup |
 | `core-smb` | Connections, session pool, auth, read/write streams with offsets, listing, errors mapped to app errors |
 | `core-data` | Room database, repositories, DataStore, Keystore wrapper |
 | `transfer-engine` | Queue, scheduler, workers, resume logic, retries, integrity checks, notifications |
@@ -366,7 +328,7 @@ A single-activity Kotlin app with feature modules on top of one SMB core and one
 | `feature-share` | Share sheet activity and Direct Share shortcuts |
 | `feature-browse` | Folder browser, file operations, downloads |
 | `provider` | DocumentsProvider for the system file picker |
-| `designsystem` | Glass material, tokens, components, motion specs |
+| `designsystem` | Tokens, components, motion specs |
 
 ### Data model
 
@@ -415,8 +377,8 @@ Testing against real servers early is the single biggest protection against the 
 ### Test setup
 
 - **Servers**: Samba in Docker (with SMB signing/encryption on and off), Windows 11 share, the user's own NAS; later Synology DSM and TrueNAS if available.
-- **Phones**: one Pixel (stock Android), one Samsung, one Xiaomi or OnePlus (aggressive battery management), one Android 8–11 device for the no-blur fallback.
-- **Automated**: unit tests for routing, templates, conditions and resume logic; integration tests for `core-smb` against the Docker Samba; Compose UI tests for the share sheet and onboarding; screenshot tests for light/dark and glass modes.
+- **Phones**: one Pixel (stock Android), one Samsung, one Xiaomi or OnePlus (aggressive battery management), one Android 8–11 device for the no-dynamic-colour fallback.
+- **Automated**: unit tests for routing, templates, conditions and resume logic; integration tests for `core-smb` against the Docker Samba; Compose UI tests for the share sheet and onboarding; screenshot tests for light and dark modes.
 
 ### Test scenarios
 
@@ -426,7 +388,7 @@ Testing against real servers early is the single biggest protection against the 
 - [ ] File names with emoji, `:` `?`, 255-character names, deep paths.
 - [ ] Backup 10,000 existing photos; confirm no duplicates after a second scan.
 - [ ] Open and save files through the system picker from Gmail, Google Docs and a PDF editor.
-- [ ] TalkBack pass, 200% font size, reduced glass, dark mode.
+- [ ] TalkBack pass, 200% font size, dark mode.
 - [ ] Battery saver on; background limits on Samsung and Xiaomi.
 
 ### Risks
@@ -435,7 +397,6 @@ Testing against real servers early is the single biggest protection against the 
 | --- | --- | --- |
 | smbj incompatibility with a specific NAS setting | Uploads fail for some users | Test in milestone 1; clear error mapping; log export |
 | Manufacturer battery killers stop transfers | Backups stall silently | Foreground worker, detection banner, brand-specific instructions |
-| Blur performance on mid-range phones | Janky UI | Limit glass surfaces, auto-fallback, frame-time monitoring |
 | DocumentsProvider blocking other apps on slow networks | Other apps freeze | Async loading states, timeouts, caching |
 | Play Store policy changes (storage, foreground services) | Forced rework | Use standard APIs only; foreground service type declared and justified |
 | Wi-Fi names needing location permission | Users refuse | "Server reachable" alternative needs no permission |

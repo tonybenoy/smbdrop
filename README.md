@@ -12,25 +12,20 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
 
 <table>
   <tr>
-    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_home.png" width="200"><br><sub><b>Home</b> — status, servers, recent uploads</sub></td>
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_share.png" width="200"><br><sub><b>Share card</b> — routed folder, bookmarks</sub></td>
-    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_queue.png" width="200"><br><sub><b>Queue</b> — resumable, live speed</sub></td>
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4_browse.png" width="200"><br><sub><b>Browse</b> — thumbnails, bookmarks</sub></td>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5_backup.png" width="200"><br><sub><b>Backup</b> — rules per source</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5_backup.png" width="200"><br><sub><b>Backup</b> — rules per source</sub></td>
-    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6_offline.png" width="200"><br><sub><b>Offline</b> — pinned folders</sub></td>
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7_settings.png" width="200"><br><sub><b>Settings</b> — routing rules</sub></td>
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8_tutorial.png" width="200"><br><sub><b>Tutorial</b> — built-in walkthrough</sub></td>
-  </tr>
-  <tr>
     <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/9_recently_deleted.png" width="200"><br><sub><b>Recently deleted</b> — restore for 30 days</sub></td>
   </tr>
 </table>
 <sub>Screenshots were taken against a throwaway demo server with made-up files; the system status bar is cropped out.</sub>
 
 ## Features
-- **Share from any app** — one photo, 200 photos or a 4 GB video; shared text and links become notes; warns when you send a file twice (skip / keep both / replace).
+- **Share from any app** — one photo, hundreds of photos or a 4 GB video; shared text and links become notes; warns when you send a file twice (skip / keep both / replace).
 - **Never fails silently** — every file goes into a visible, resumable queue: pause or resume per file, retries with back-off, and uploads continue from the saved offset after Wi-Fi loss, a reboot or an app kill. Clear messages for wrong passwords, full disks and offline servers.
 - **Routing rules and bookmarks** — route by file type, extension or source app with `{yyyy}/{MM}/{dd}` templates; bookmark folders and pick them in one tap from the share card.
 - **Automatic backup** — camera, screenshots or any folder; Wi-Fi only, charging only, chosen networks, minimum battery, and a custom time window on chosen days. Never uploads the same file twice, and can free up phone space once files are verified on the server.
@@ -125,4 +120,4 @@ The app collects nothing. Files and credentials go only to the server you config
 [Apache License 2.0](LICENSE).
 
 ## Credits
-[smbj](https://github.com/hierynomus/smbj) (SMB protocol), [Haze](https://github.com/chrisbanes/haze) (backdrop blur), [Bouncy Castle](https://www.bouncycastle.org/), Roboto Flex (SIL Open Font License), and AndroidX / Jetpack Compose.
+[smbj](https://github.com/hierynomus/smbj) (SMB protocol), [Bouncy Castle](https://www.bouncycastle.org/), Roboto Flex (SIL Open Font License), and AndroidX / Jetpack Compose.

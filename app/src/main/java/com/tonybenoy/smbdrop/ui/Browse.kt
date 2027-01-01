@@ -288,7 +288,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            // glass top bar with breadcrumb
+            // top bar with breadcrumb
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ if (path.isNotEmpty()) path = path.substringBeforeLast('/', "") else dest = null }) { Icon(Icons.Filled.ArrowBack, tr("Back")) }
@@ -382,7 +382,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 gridItems(shown, key = { it.path }) { e ->
                     val sel = e.path in selected
-                    Column(Modifier.clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+                    Column(Modifier.clip(CardShape).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
                         .combinedClickable(onClick = { click(e) }, onLongClick = { selected = selected + e.path }).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(90.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 90) }
                         Text(e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
@@ -411,7 +411,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 DropdownMenuItem({ Text(if (d.encFormat.isEmpty()) tr("Upload files") else tr("Upload files (encrypted)")) }, { uploadMenu = false; picker.launch("*/*") })
                 DropdownMenuItem({ Text(tr("Upload with password…")) }, { uploadMenu = false; uploadWithPassword() })
             }
-        } else Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = 12.dp).fillMaxWidth(), shape = Shapes28, color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp, shadowElevation = 6.dp) {
+        } else Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = 12.dp).fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp, shadowElevation = 6.dp) {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ startDownload() }) { Text(tr("Download")) }
                 IconButton({
@@ -446,7 +446,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     LaunchedEffect(pickLock) { if (pickLock != null) picker.launch("*/*") }
 
     if (movePick) FolderPickerSheet(d, path, { folder -> movePick = false; doMove(folder) }, { movePick = false })
-    if (copyStep == "dest") GlassSheet({ copyStep = null }) {
+    if (copyStep == "dest") AppSheet({ copyStep = null }) {
         Text(tr("Copy to which server?"), style = MaterialTheme.typography.titleLarge)
         dests.forEach { x -> DestChip(x, Modifier.fillMaxWidth().padding(vertical = 4.dp)) { copyDest = x; copyStep = "folder" } }
     }

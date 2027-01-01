@@ -49,7 +49,7 @@ fun FolderPickerSheet(dest: Destination, startPath: String = "", onPick: (String
         loading = false
     }
 
-    GlassSheet(onDismiss) {
+    AppSheet(onDismiss) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (path.isNotEmpty()) path = path.substringBeforeLast('/', "") else onDismiss() }) { Icon(Icons.Filled.ArrowBack, tr("Up")) }
             Column(Modifier.weight(1f)) {

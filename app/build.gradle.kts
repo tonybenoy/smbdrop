@@ -80,7 +80,6 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.hierynomus:smbj:0.14.0")
-    implementation("dev.chrisbanes.haze:haze:1.6.10")
     implementation("com.rapid7.client:dcerpc:0.12.13")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     implementation("org.slf4j:slf4j-android:1.7.36")

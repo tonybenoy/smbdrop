@@ -47,7 +47,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val vm: AppVm = viewModel()
             val s by vm.settings.collectAsState()
-            SmbTheme(s.theme, s.glass, s.language) {
+            SmbTheme(s.theme, s.language) {
                 if (!unlocked) LockScreen { authenticate() } else Root(vm, onLockChanged = { applySecure(runBlocking { app.prefs.get().biometricLock }) })
             }
         }
@@ -77,7 +77,7 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 fun LockScreen(onRetry: () -> Unit) {
-    Aurora {
+    ScreenBackground {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("🔒", fontSize = 48.sp); Text(tr("SMB Drop is locked"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp)); Button(onRetry, shape = Pill) { Text(tr("Unlock")) }
@@ -119,7 +119,7 @@ fun Root(vm: AppVm, onLockChanged: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-        Aurora(Modifier.fillMaxSize()) {
+        ScreenBackground(Modifier.fillMaxSize()) {
             val reduce = rememberReduceMotion()
             androidx.compose.animation.AnimatedContent(tab, transitionSpec = {
                 if (reduce) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
@@ -146,7 +146,7 @@ fun Onboarding(vm: AppVm, onSkip: () -> Unit) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(0) }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    Aurora {
+    ScreenBackground {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), verticalArrangement = Arrangement.Center) {
             when (step) {
                 0 -> Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -155,7 +155,7 @@ fun Onboarding(vm: AppVm, onSkip: () -> Unit) {
                     Button({ step = 1 }, shape = Pill) { Text(tr("Get started")) }
                     TextButton(onSkip) { Text(tr("Skip for now")) }
                 }
-                1 -> Box(Modifier.padding(12.dp).glass().fillMaxWidth()) {
+                1 -> Box(Modifier.padding(12.dp).cardSurface().fillMaxWidth()) {
                     AddServerFlow(vm, null) { id -> if (id == null) step = 0 else step = 2 }
                 }
                 else -> Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
